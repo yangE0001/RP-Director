@@ -1,3 +1,4 @@
+import { cleanKey, saveKey, readKey, clearKey } from './keys.js';
 import { compare, sample } from './compare.js';
 import { defaults, direction, scene, pickLore, requestJev } from './director.js';
 
@@ -9,7 +10,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · α2</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · α3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <label>이 채팅에서 사용 <input type="checkbox" data-setting="enabled"></label>
 <label>분석 방식<select data-setting="mode">
@@ -17,8 +18,12 @@ root.innerHTML=`
 <option value="jev">Jev 직접 연결</option><option value="server">Jev 서버 연결</option></select></label>
 <small id="rpd-info"></small>
 <div class="rpd-key" hidden>
-<input aria-label="TypeSafe API 키" type="password" placeholder="TypeSafe 키 · 탭을 닫으면 삭제" autocomplete="off">
+<input aria-label="TypeSafe API 키" type="password" placeholder="TypeSafe API 키 · 저장은 선택" autocomplete="off" spellcheck="false">
 <button type="button" class="menu_button">예문으로 연결 테스트 · 1회</button>
+<button type="button" id="rpd-savekey" class="menu_button">이 브라우저에 키 저장</button>
+<button type="button" id="rpd-forget" class="menu_button">저장한 키 지우기</button>
+<small id="rpd-keyinfo"></small>
+<small>저장하면 이 주소의 다른 채팅과 계정에서도 사용 가능해. 개인 기기에서만 저장해줘.</small>
 <small id="rpd-status" role="status"></small>
 </div>
 <label>전개 속도<select data-setting="pace"><option value="slow">느림</option><option value="normal">보통</option><option value="fast">빠름</option></select></label>
@@ -67,7 +72,7 @@ runButton.onclick=async()=>{
     if(trial || active || testing || helperBusy || saving) {progress.textContent='진행 중인 생성이나 테스트가 끝난 뒤 다시 눌러줘.';return;}
     clearTrial();
     const c=ctx(), settings=options(), id=room(), actor=c.characterId;
-    if(settings.mode==='jev'&&!keyInput.value.trim()){progress.textContent='먼저 Jev 키를 입력해줘.';return;}
+
     const job=trial=new AbortController();
     const valid=()=>!job.signal.aborted && id===room() && actor===ctx().characterId && c.mainApi===ctx().mainApi;
     runButton.disabled=choice.disabled=el('button').disabled=true;
@@ -115,11 +120,11 @@ function refresh() {
     el('#rpd-info').textContent={
         base:'추가 호출 없이 현재 대화와 활성 로어북을 활용해.',
         helper:'생성마다 기존 AI에 최근 대화와 캐릭터 설정 일부를 보내 다음 행동을 제안받아. 추가 비용이 들 수 있어.',
-        jev:'생성마다 최근 대화 최대 6개와 화자 이름을 TypeSafe에 전송해. 추가 요금이 들 수 있어. 키는 저장하지 않아.',
-        server:'선택 플러그인이 필요해. 서버 키로 최근 대화 최대 6개와 이름을 TypeSafe에 전송해. 추가 요금이 들 수 있어.'
+        jev:'생성마다 최근 대화 최대 6개와 화자 이름을 TypeSafe에 전송해. 추가 요금이 들 수 있어. 입력한 키를 우선 사용해.',
+        server:'선택 플러그인이 필요해. 입력·저장한 키는 실리태번 서버를 거쳐 사용해. 키가 없으면 서버 환경 변수를 사용해. 최근 대화 최대 6개와 이름을 TypeSafe에 전송해. 추가 요금이 들 수 있어.'
     }[s.mode];
     el('.rpd-key').hidden=!['jev','server'].includes(s.mode);
-    keyInput.hidden=s.mode!=='jev';
+    showKeyState(s.mode);
     if (!ctx().getCurrentChatId()) el('#rpd-save').textContent='채팅을 먼저 열어줘.';
 }
 function changeChat(){
@@ -142,13 +147,61 @@ for(const field of fields) field.onchange=async()=>{
         if(ctx().chatMetadata===c.chatMetadata) el('#rpd-save').textContent='저장 실패. 설정을 확인해줘.';
     } finally {saving=false;refresh();}
 };
-function evaluate(rows,mode,controller) {
-    return requestJev(JSON.stringify(rows),keyInput.value.trim(),mode==='server',
-        mode==='server'?ctx().getRequestHeaders():{},AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]));
+let keyMode, revision=0;
+const keyInfo=el('#rpd-keyinfo');
+async function showKeyState(mode){
+    if(keyMode && keyMode!==mode)keyInput.value='';
+    keyMode=mode;
+    const seq=++revision;
+    if(!['jev','server'].includes(mode))return;
+    try{
+        const saved=await readKey(mode);
+        if(seq===revision)keyInfo.textContent=saved?'저장된 키 있음 · 빈칸으로 두면 사용':'이 연결 방식에 저장된 키 없음';
+    }catch{if(seq===revision)keyInfo.textContent='저장소를 사용할 수 없어. 키를 직접 입력해줘.';}
+}
+async function manageKey(remove){
+    const mode=keyMode;
+    if(!['jev','server'].includes(mode))return;
+    if(remove && !confirm('이 연결 방식의 저장 키와 입력값을 지울까?'))return;
+    const value=keyInput.value;
+    el('#rpd-savekey').disabled=el('#rpd-forget').disabled=true;
+    try{
+        if(remove) await clearKey(mode);
+        else await saveKey(mode,value);
+        if(mode===keyMode){
+            if(value===keyInput.value) keyInput.value='';
+            await showKeyState(mode);
+            status.textContent=remove?'키 삭제 완료':'키 저장 완료 · 연결 테스트로 확인해줘.';
+        }
+    }catch{status.textContent='키 작업 실패 · 입력값과 브라우저 저장 권한을 확인해줘.';}
+    finally{el('#rpd-savekey').disabled=el('#rpd-forget').disabled=false;}
+}
+el('#rpd-savekey').onclick=()=>manageKey(false);
+el('#rpd-forget').onclick=()=>manageKey(true);
+async function evaluate(rows,mode,controller) {
+    let key=cleanKey(keyInput.value);
+    if(!key && typeof indexedDB!=='undefined'){
+        try{key=await readKey(mode);}catch{throw Error('키 읽기 실패 · 키를 직접 입력해줘.');}
+    }
+    if(controller.signal.aborted)throw Error('취소');
+    const server=mode==='server';
+    if(server && key && !isSecureContext)throw Error('서버 키 전송은 HTTPS 또는 로컬 주소에서만 가능해.');
+    const request=new AbortController();
+    const cancel=()=>request.abort();
+    controller.signal.addEventListener('abort',cancel,{once:true});
+    const timer=setTimeout(()=>request.abort('timeout'),12000);
+    try{
+        return await requestJev(JSON.stringify(rows),key,server,server?ctx().getRequestHeaders():{},request.signal);
+    }catch(e){
+        if(request.signal.reason==='timeout')throw new DOMException('Timeout','TimeoutError');
+        throw e;
+    }finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);}
 }
 function errorText(e) {
     if(e.name==='TimeoutError') return '응답 시간 초과';
-    if(e instanceof TypeError) return '네트워크 또는 브라우저 차단 가능성. 서버 연결을 확인해줘.';
+    if(e instanceof TypeError) return '브라우저 처리 오류 · 버전과 연결 설정을 확인해줘.';
+    if(e.safeMessage)return e.safeMessage;
+    if(['키의 공백·문자 확인','키 읽기 실패 · 키를 직접 입력해줘.','서버 키 전송은 HTTPS 또는 로컬 주소에서만 가능해.'].includes(e.message))return e.message;
     return /^(HTTP \d{3}|Jev 키가 없어|Jev 응답 형식 오류)$/.test(e.message)?e.message:'분석 실패';
 }
 el('button').onclick=async()=>{
@@ -159,7 +212,7 @@ el('button').onclick=async()=>{
     try{
         const r=await evaluate([{role:'character',text:'He waits for your choice.'}],options().mode,test);
         if(!test.signal.aborted) status.textContent='연결 성공 · 선택 대기 점수 '+r.decision.toFixed(2);
-    } catch(e) {if(!test.signal.aborted) status.textContent=errorText(e);}
+    } catch(e) {if(!test.signal.aborted || test.signal.reason==="timeout") status.textContent=errorText(e);}
     finally{testing=null;el('button').disabled=false;}
 };
 async function helper(rows,example) {

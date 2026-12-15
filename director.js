@@ -45,11 +45,19 @@ export function payload(state) {
 export async function requestJev(state, key, server, headers, signal) {
     if (!server && !key) throw Error('Jev 키가 없어');
     const url = server ? '/api/plugins/rp-director-jev/evaluate' : 'https://api.typesafe.ai/v1/systemone';
-    const response = await fetch(url,{ method:'POST', signal, redirect:'error',
+    let response;
+    try {response = await fetch(url,{ method:'POST', signal, redirect:'error',
         credentials:server?'same-origin':'omit', referrerPolicy:'no-referrer',
         headers:server ? headers : {'Content-Type':'application/json',Authorization:'Bearer '+key},
-        body:JSON.stringify(server ? {state} : payload(state)) });
-    if (!response.ok) throw Error('HTTP '+response.status);
+        body:JSON.stringify(server ? {state,...(key?{apiKey:key}:{})} : payload(state)) });}
+    catch(e){
+        if(signal.aborted)throw e;
+        throw {safeMessage:server?'실리태번 서버에 연결 실패':'직접 요청 실패 · 네트워크 또는 브라우저 제한 가능. 서버 연결을 시도해줘.'};
+    }
+    if (!response.ok){
+        const hint={401:'키 인증 실패',403:server?'관리자 권한 또는 세션 확인':'접근 거부',404:server?'서버 플러그인 설치 및 재시작 필요':'주소 확인',422:'요청 형식 확인',429:'요청 한도 확인',502:'외부 연결 실패',503:'키 설정 또는 서버 상태 확인'};
+        throw {safeMessage:'HTTP '+response.status+' · '+(hint[response.status]||'요청 실패')};
+    }
     const {answers} = await response.json();
     const scores = {};
     for (const id of ['stalled','decision']) {

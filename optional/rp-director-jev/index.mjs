@@ -8,7 +8,9 @@ export const info={id:'rp-director-jev', name:'RP Director Jev', description:'Ad
 export async function init(router) {
     router.post('/evaluate',async(req,res)=>{
         if(!req.user?.profile?.admin) return res.sendStatus(403);
-        const key=process.env.TYPESAFE_API_KEY?.trim();
+        const input=req.body?.apiKey;
+        if(input!==undefined && (typeof input!=='string'||!/^[!-~]{1,2048}$/.test(input)))return res.sendStatus(400);
+        const key=input||process.env.TYPESAFE_API_KEY?.trim();
         if(!key) return res.sendStatus(503);
         const state=req.body?.state;
         if(typeof state!=='string'||!state.length||state.length>12000) return res.sendStatus(400);
