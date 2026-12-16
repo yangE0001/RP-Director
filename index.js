@@ -11,7 +11,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · β1</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · β2</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <label><b id="rpd-active">이 채팅에서 사용</b><input type="checkbox" data-setting="enabled"></label>
 <label>분석 방식<select data-setting="mode">
@@ -37,7 +37,14 @@ root.innerHTML=`
 <small id="rpd-explore-info">연결된 책의 항목 메모에 [RP:public] 또는 [RP:actor=캐릭터명]을 적어 허용해. 채택한 단서는 본문 모델에 전달해.</small>
 <details><summary>프리셋 분석 · 자동</summary><small id="rpd-preset"></small></details>
 <small id="rpd-save" role="status"></small>
-<details><summary>이번 턴 분석과 주입 내용</summary><pre></pre></details>
+<details><summary>이번 턴 분석과 주입 내용</summary>
+<div class="rpd-copy">
+<button type="button" class="menu_button" id="rpd-copy-prompt" disabled>주입문만 복사</button>
+<button type="button" class="menu_button" id="rpd-copy-all" disabled>분석 포함 복사</button>
+</div>
+<small role="status" id="rpd-copy-status"></small>
+<textarea id="rpd-copy-manual" aria-label="수동 복사할 내용" readonly hidden rows="4"></textarea>
+<pre></pre></details>
 <details><summary>RP 품질 비교 · 끔 / 켬</summary>
 <label>장면<select id="rpd-scene">
 <option value="pay">체불 임금 · 빈 답장</option><option value="daily">일상 · 짧은 답장</option>
@@ -56,6 +63,35 @@ const fields=[...root.querySelectorAll('[data-setting]')];
 const keyInput=el('input[type=password]');
 const status=el('#rpd-status');
 const debug=el('pre');
+const copyPrompt=el('#rpd-copy-prompt'),copyAll=el('#rpd-copy-all');
+const copyStatus=el('#rpd-copy-status'),manual=el('#rpd-copy-manual');
+let promptText='',copyRevision=0;
+function resetCopy(prompt=''){
+    copyRevision++;
+    promptText=prompt;
+    copyPrompt.disabled=copyAll.disabled=!prompt;
+    copyStatus.textContent=manual.value='';
+    manual.hidden=true;
+}
+async function copyTurn(includeAnalysis){
+    if(!promptText)return;
+    const value=includeAnalysis?debug.textContent:promptText;
+    resetCopy(promptText);
+    const revision=copyRevision;
+    try{
+        await navigator.clipboard.writeText(value);
+        if(revision===copyRevision)copyStatus.textContent=includeAnalysis?'분석과 주입문 복사 완료':'주입문 복사 완료';
+    }catch{
+        if(revision!==copyRevision)return;
+        manual.value=value;
+        manual.hidden=false;
+        copyStatus.textContent='자동 복사가 막혔어. 아래 내용을 길게 눌러 전체 선택 후 복사해줘.';
+        manual.focus({preventScroll:true});
+        manual.select();
+    }
+}
+copyPrompt.onclick=()=>copyTurn(false);
+copyAll.onclick=()=>copyTurn(true);
 let testing=null, helperBusy=false, saving=false;
 const choice=el('#rpd-scene'), runButton=el('#rpd-compare'), progress=el('#rpd-progress');
 const pair=el('.rpd-pair'), left=el('#rpd-left'), right=el('#rpd-right');
@@ -136,6 +172,7 @@ function refresh() {
     if (!ctx().getCurrentChatId()) el('#rpd-save').textContent='채팅을 먼저 열어줘.';
 }
 function changeChat(){
+    resetCopy();
     clearTrial();
     runtime.reset();
     testing?.abort();
@@ -278,6 +315,7 @@ async function analyze(data,settings,controller,profile,strict=false) {
     return {scores,plan,note:notes.join(' / ')};
 }
 function render(view){
+    resetCopy(view.prompt);
     if(view.profile)el('#rpd-preset').textContent=describeProfile(view.profile);
     status.textContent=view.note;
     debug.textContent=[
@@ -297,6 +335,7 @@ function install(){
     host.append(root);
     globalThis.yuniRpDirectorIntercept=(...args)=>runtime.intercept(...args).catch(()=>{
         runtime.reset();
+        resetCopy();
         debug.textContent='이번 턴 지시 등록 실패';
     });
     const {eventSource:bus,eventTypes:events}=ctx();
@@ -304,7 +343,7 @@ function install(){
         if(!events[key])return;
         bus.on(events[key],(...args)=>{
             try{handler(...args);}
-            catch{debug.textContent='확장 이벤트 처리 실패 · '+key;}
+            catch{resetCopy();debug.textContent='확장 이벤트 처리 실패 · '+key;}
         });
     };
     runtime.bind(on);
