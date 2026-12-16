@@ -1,4 +1,4 @@
-import {direction,scene} from './director.js';
+import {compose,scene} from './director.js';
 
 const examples={
     pay:['선원','선장','사흘치 임금 중 이틀치만 받은 선원이다. 출항이 임박했고 회계사는 옆에서 장부를 정리한다.','나는 눈을 가늘게 뜨고 선장을 바라봤다. “하루치가 모자랍니다.”','나는 다시 눈을 가늘게 뜨고 선장의 얼굴을 살폈다. “하루치가 비는데요.”'],
@@ -19,14 +19,14 @@ export function sample(id,c) {
         {name:reply?user:actor,role:reply?'user':'character',text:last}
     ]};
 }
-export async function compare({data,settings,analyze,generate,valid,write}) {
+export async function compare({data,settings,analyze,generate,valid,write,profile}) {
     const prompt=JSON.stringify(data).replaceAll('{{','\\u007b\\u007b');
     const base='Write the next in-character RP reply in Korean as actor. Use the supplied scene data. Output only the reply.';
     for(const enabled of [false,true]){
         if(!valid()) return;
         const analysis=enabled ? await analyze(data) : {};
         if(!valid()) return;
-        const extra=enabled ? direction(settings,data.rows,'normal',analysis.scores,analysis.plan) : '';
+        const extra=enabled ? compose({settings,rows:data.rows,actor:data.actor,type:'normal',profile,...analysis}).prompt : '';
         const answer=await generate({prompt,systemPrompt:extra ? base+'\n'+extra : base,trimNames:false});
         if(!valid()) return;
         if(typeof answer!=='string'||!answer.trim()) throw Error('모델이 빈 응답을 보냈어.');

@@ -1,11 +1,23 @@
-function payload(state) {
-    return { model:'jev-latest', state, questions:{
-        stalled:{type:'noul', instructions:'Do the latest character replies repeat an action or conclusion without meaningful change?'},
-        decision:{type:'noul', instructions:'Is an unresolved decision reserved for the user, such that proceeding would decide for them?'}
-    }};
+// Same fixed questions as the self-contained server plug-in. Tests verify parity.
+export const criteria={
+    stalled:'Is the scene stalling despite a clear unresolved objective, with no meaningful new information or emotional change? Quiet progress counts as progress.',
+    decision:'Is a real choice for the user still pending after the latest message, so advancing would choose for them?',
+    emotional:'Does an unresolved feeling or intimate moment need space for a gentle response before any new plot development?',
+    repetition:'Are the last character replies repeating the same action, demand or conclusion even in different words?',
+    descriptive:'Are redundant descriptions or repeated inner commentary crowding out meaningful interaction?',
+    hook:'Does the user lack a concrete detail, action or emotional opening they could respond to next?'
+};
+export function payload(state) {
+    return {model:'jev-latest',state,questions:Object.fromEntries(
+        Object.entries(criteria).map(([k,instructions])=>[k,{type:'noul',instructions}]))};
 }
+
 export const info={id:'rp-director-jev', name:'RP Director Jev', description:'Admin-only TypeSafe evaluations for RP Director'};
 export async function init(router) {
+    router.post('/health',(req,res)=>{
+        if(!req.user?.profile?.admin)return res.sendStatus(403);
+        return res.json({plugin:info.id,protocol:2});
+    });
     router.post('/evaluate',async(req,res)=>{
         if(!req.user?.profile?.admin) return res.sendStatus(403);
         const input=req.body?.apiKey;
@@ -20,9 +32,15 @@ export async function init(router) {
                 headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
                 body:JSON.stringify(payload(state))
             });
-            if(!r.ok) return res.sendStatus(r.status);
+            if(!r.ok) return res.sendStatus(r.status>=400?r.status:502);
             const {answers}=await r.json();
-            return res.json({answers});
-        } catch {return res.sendStatus(502);}
+            const clean={};
+            for(const k of Object.keys(criteria)){
+                const n=answers?.[k]?.noul;
+                if(!Number.isFinite(n)||n<0||n>1)return res.sendStatus(502);
+                clean[k]={type:'noul',noul:n};
+            }
+            return res.json({protocol:2,answers:clean});
+        } catch(e) {return res.sendStatus(e.name==='TimeoutError'?504:502);}
     });
 }

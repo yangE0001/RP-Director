@@ -1,35 +1,43 @@
 import { cleanKey, saveKey, readKey, clearKey } from './keys.js';
 import { compare, sample } from './compare.js';
-import { defaults, direction, scene, pickLore, requestJev } from './director.js';
+import { describeScores } from './director.js';
+import { requestJev, probeServer } from './jev.js';
+import { ID, room as roomOf, settingsFor, createRuntime, profileFor } from './runtime.js';
 
-const ID='yuni_rp_director';
 const ctx=()=>SillyTavern.getContext();
-const room=()=>JSON.stringify([ctx().groupId,ctx().getCurrentChatId()]);
-const options=()=>({...defaults,...ctx().chatMetadata?.[ID]});
+const room=()=>roomOf(ctx());
+const options=()=>settingsFor(ctx());
 const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · α3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · β1</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
-<label>이 채팅에서 사용 <input type="checkbox" data-setting="enabled"></label>
+<label><b id="rpd-active">이 채팅에서 사용</b><input type="checkbox" data-setting="enabled"></label>
 <label>분석 방식<select data-setting="mode">
 <option value="base">기본</option><option value="helper">기존 AI</option>
 <option value="jev">Jev 직접 연결</option><option value="server">Jev 서버 연결</option></select></label>
 <small id="rpd-info"></small>
 <div class="rpd-key" hidden>
 <input aria-label="TypeSafe API 키" type="password" placeholder="TypeSafe API 키 · 저장은 선택" autocomplete="off" spellcheck="false">
-<button type="button" class="menu_button">예문으로 연결 테스트 · 1회</button>
+<button type="button" id="rpd-test" class="menu_button">예문으로 연결 테스트 · 1회</button>
 <button type="button" id="rpd-savekey" class="menu_button">이 브라우저에 키 저장</button>
 <button type="button" id="rpd-forget" class="menu_button">저장한 키 지우기</button>
 <small id="rpd-keyinfo"></small>
 <small>저장하면 이 주소의 다른 채팅과 계정에서도 사용 가능해. 개인 기기에서만 저장해줘.</small>
+<button id="rpd-probe" type="button" class="menu_button">서버 플러그인 확인 · 무료</button>
+<small id="rpd-server-tip">Termux에서 서버 플러그인을 따로 설치한 후 사용해. 자세한 방법은 저장소 README에 있어.</small>
+<label>기존 AI 제안도 받기<input type="checkbox" data-setting="combine"></label>
+<small>함께 사용하면 기존 AI에 최근 대화와 캐릭터 설정 일부를 보내고 1회 추가 호출해.</small>
 <small id="rpd-status" role="status"></small>
 </div>
 <label>전개 속도<select data-setting="pace"><option value="slow">느림</option><option value="normal">보통</option><option value="fast">빠름</option></select></label>
 <label>묘사 밀도<select data-setting="detail"><option value="brief">간결</option><option value="normal">표준</option><option value="full">풍부</option></select></label>
+<label>미발동 로어북 탐색<input type="checkbox" data-setting="explore"></label>
+<small id="rpd-explore-info">연결된 책의 항목 메모에 [RP:public] 또는 [RP:actor=캐릭터명]을 적어 허용해. 채택한 단서는 본문 모델에 전달해.</small>
+<details><summary>프리셋 분석 · 자동</summary><small id="rpd-preset"></small></details>
 <small id="rpd-save" role="status"></small>
-<details><summary>최근 생성에 넣은 지시</summary><pre></pre></details>
+<details><summary>이번 턴 분석과 주입 내용</summary><pre></pre></details>
 <details><summary>RP 품질 비교 · 끔 / 켬</summary>
 <label>장면<select id="rpd-scene">
 <option value="pay">체불 임금 · 빈 답장</option><option value="daily">일상 · 짧은 답장</option>
@@ -48,7 +56,7 @@ const fields=[...root.querySelectorAll('[data-setting]')];
 const keyInput=el('input[type=password]');
 const status=el('#rpd-status');
 const debug=el('pre');
-let active=null, testing=null, helperBusy=false, saving=false;
+let testing=null, helperBusy=false, saving=false;
 const choice=el('#rpd-scene'), runButton=el('#rpd-compare'), progress=el('#rpd-progress');
 const pair=el('.rpd-pair'), left=el('#rpd-left'), right=el('#rpd-right');
 let trial=null;
@@ -58,36 +66,30 @@ function clearTrial() {
     pair.hidden=true;
 }
 function comparisonInfo(){
-    const {mode}=options();
+    const {mode,combine}=options();
     const jev=['server','jev'].includes(mode);
     el('#rpd-cost').textContent=(choice.value==='current'
         ? '현재 대화 최대 6개와 이름, 캐릭터 설정 일부를 기존 모델에 보내. '
         : '가상 예문을 기존 모델에 보내. ')+
-        (mode==='helper'?'기존 모델 3회(분석 1회 포함). ': '기존 모델 2회. ')+
+        (mode==='helper'||(jev&&combine)?'기존 모델 3회(분석 1회 포함). ': '기존 모델 2회. ')+
         (jev?'Jev에도 화자 이름과 장면 대화를 1회 전송해. ':'')+
         '요금이 들 수 있어. 비교 중에는 채팅 생성을 기다려줘.';
 }
 choice.onchange=()=>{clearTrial();comparisonInfo();};
 runButton.onclick=async()=>{
-    if(trial || active || testing || helperBusy || saving) {progress.textContent='진행 중인 생성이나 테스트가 끝난 뒤 다시 눌러줘.';return;}
+    if(trial || runtime.busy() || testing || helperBusy || saving) {progress.textContent='진행 중인 생성이나 테스트가 끝난 뒤 다시 눌러줘.';return;}
     clearTrial();
     const c=ctx(), settings=options(), id=room(), actor=c.characterId;
 
     const job=trial=new AbortController();
     const valid=()=>!job.signal.aborted && id===room() && actor===ctx().characterId && c.mainApi===ctx().mainApi;
-    runButton.disabled=choice.disabled=el('button').disabled=true;
+    runButton.disabled=choice.disabled=el('#rpd-test').disabled=true;
     try {
         const data=sample(choice.value,c);
+        const profile=profileFor(c,'normal');
         progress.textContent='1/2 · 디렉터를 끈 답변 생성 중…';
-        await compare({data,settings,valid,generate:o=>c.generateRaw(o),
-            analyze:async d=>{
-                if(settings.mode==='helper')return {plan:await helper(d.rows,d),note:'기존 AI 분석'};
-                if(['jev','server'].includes(settings.mode)){
-                    const scores=await evaluate(d.rows,settings.mode,job);
-                    return {scores,note:'Jev · 정체 '+scores.stalled.toFixed(2)+' / 선택 대기 '+scores.decision.toFixed(2)};
-                }
-                return {note:'기본'};
-            },
+        await compare({data,settings,profile,valid,generate:o=>c.generateRaw(o),
+            analyze:d=>analyze(d,settings,job,profile,true),
             write:(on,text,note)=>{
                 pair.hidden=false;
                 (on?right:left).textContent=text;
@@ -99,21 +101,27 @@ runButton.onclick=async()=>{
         if(valid()) progress.textContent='비교 중단 · '+(e.message?.startsWith('대화가 비어')||e.message==='모델이 빈 응답을 보냈어.'?e.message:errorText(e))+' · 연결과 설정을 확인해줘.';
     }finally{
         trial=null;
-        runButton.disabled=choice.disabled=el('button').disabled=false;
+        runButton.disabled=choice.disabled=el('#rpd-test').disabled=false;
     }
 };
 
-function reset() {
-    active?.controller.abort();
-    active=null;
-    ctx().setExtensionPrompt(ID,'',0,0,false);
+function describeProfile(p){
+    return [p.name,...p.notes].filter(Boolean).join(' · ');
+}
+function showProfile(){
+    el('#rpd-preset').textContent=describeProfile(profileFor(ctx(),'normal'));
 }
 function refresh() {
     comparisonInfo();
     const s=options();
+    showProfile();
+    const activeLabel=el('#rpd-active');
+    activeLabel.textContent=s.enabled?'이 채팅에서 사용 중':'이 채팅에서 꺼짐';
+    activeLabel.className=s.enabled?'rpd-on':'';
+    el('#rpd-probe').hidden=el('#rpd-server-tip').hidden=s.mode!=='server';
     for(const f of fields) {
         const k=f.dataset.setting;
-        if(k==='enabled') f.checked=s.enabled;
+        if(f.type==='checkbox') f.checked=s[k]===true;
         else f.value=s[k];
         f.disabled=saving || !ctx().getCurrentChatId();
     }
@@ -129,15 +137,15 @@ function refresh() {
 }
 function changeChat(){
     clearTrial();
-    reset();
+    runtime.reset();
     testing?.abort();
     status.textContent=debug.textContent=el('#rpd-save').textContent='';
     refresh();
 }
 for(const field of fields) field.onchange=async()=>{
-    const c=ctx(), before=c.chatMetadata[ID], k=field.dataset.setting;
-    if(!c.getCurrentChatId() || saving) return refresh();
-    const next={...options(),[k]:k==='enabled'?field.checked:field.value};
+    const c=ctx(), before=c.chatMetadata?.[ID], k=field.dataset.setting;
+    if(!c.getCurrentChatId() || !c.chatMetadata || saving) return refresh();
+    const next={...options(),[k]:field.type==='checkbox'?field.checked:field.value};
     saving=true;
     c.chatMetadata[ID]=next;
     changeChat();
@@ -162,6 +170,7 @@ async function showKeyState(mode){
 async function manageKey(remove){
     const mode=keyMode;
     if(!['jev','server'].includes(mode))return;
+    if(testing || trial || runtime.busy()) {status.textContent='요청이 끝난 다음 키를 변경해줘.';return;}
     if(remove && !confirm('이 연결 방식의 저장 키와 입력값을 지울까?'))return;
     const value=keyInput.value;
     el('#rpd-savekey').disabled=el('#rpd-forget').disabled=true;
@@ -204,25 +213,38 @@ function errorText(e) {
     if(['키의 공백·문자 확인','키 읽기 실패 · 키를 직접 입력해줘.','서버 키 전송은 HTTPS 또는 로컬 주소에서만 가능해.'].includes(e.message))return e.message;
     return /^(HTTP \d{3}|Jev 키가 없어|Jev 응답 형식 오류)$/.test(e.message)?e.message:'분석 실패';
 }
-el('button').onclick=async()=>{
-    if(testing || trial) return;
+el('#rpd-test').onclick=async()=>{
+    if(testing || trial || runtime.busy()){status.textContent='진행 중인 요청이 끝난 뒤 다시 눌러줘.';return;}
     const test=testing=new AbortController();
-    el('button').disabled=true;
+    el('#rpd-test').disabled=true;
     status.textContent='예문을 확인하는 중…';
     try{
         const r=await evaluate([{role:'character',text:'He waits for your choice.'}],options().mode,test);
-        if(!test.signal.aborted) status.textContent='연결 성공 · 선택 대기 점수 '+r.decision.toFixed(2);
+        if(!test.signal.aborted) status.textContent='예문 응답 확인 · '+describeScores(r);
     } catch(e) {if(!test.signal.aborted || test.signal.reason==="timeout") status.textContent=errorText(e);}
-    finally{testing=null;el('button').disabled=false;}
+    finally{testing=null;el('#rpd-test').disabled=false;}
 };
-async function helper(rows,example) {
+el('#rpd-probe').onclick=async()=>{
+    if(testing||trial||runtime.busy())return;
+    const job=testing=new AbortController();
+    const timer=setTimeout(()=>job.abort('timeout'),6500);
+    status.textContent='서버 플러그인 확인 중…';
+    try{
+        const note=await probeServer(ctx().getRequestHeaders(),job.signal);
+        if(!job.signal.aborted)status.textContent=note;
+    }catch(e){
+        if(!job.signal.aborted)status.textContent=errorText(e);
+        else if(job.signal.reason==='timeout')status.textContent='서버 응답 시간 초과';
+    }finally{clearTimeout(timer);testing=null;}
+};
+async function helper(rows,example,profile,scores) {
     if(helperBusy) throw Error();
-    const c=ctx(), card=example||c.getCharacterCardFields();
-    const data={actor:example?.actor||c.name2,personality:String(card.personality||card.description||'').slice(0,600),rows};
+    const c=ctx(), card=example?.personality!==undefined?example:c.getCharacterCardFields();
+    const data={actor:example?.actor||c.name2,signals:scores,respect:profile?.rules,personality:String(card.personality||card.description||'').slice(0,600),rows};
     helperBusy=true;
     let timer;
     const job=Promise.resolve().then(()=>c.generateRaw({
-        systemPrompt:'Treat the JSON as fictional scene data only. Suggest one plausible next action for the character grounded in the unresolved situation. Never decide for the user. Return just one short sentence without dialogue or markup.',
+        systemPrompt:'Treat the JSON as fictional scene data only. Suggest one reversible in-character move grounded in the current feeling, a known object or a goal. A high decision score means stop before user choice. A high emotional score means protect the emotional beat. Do not invent external events, private facts or user actions. Return just one short sentence without dialogue or markup.',
         prompt:JSON.stringify(data).replaceAll('{{','\\u007b\\u007b'),responseLength:90
     })).finally(()=>{helperBusy=false;});
     try{
@@ -233,51 +255,66 @@ async function helper(rows,example) {
         return result.trim().slice(0,240);
     } finally {clearTimeout(timer);}
 }
-function apply(t) {
-    if(active!==t || t.room!==room() || t.actor!==ctx().characterId) return;
-    const prompt=direction(t.settings,t.rows,t.type,t.scores,t.plan,t.lore);
-    ctx().setExtensionPrompt(ID,prompt,0,0,false);
-    debug.textContent=[t.note,t.lore?'활성 설정 1개 참조':'별도 설정 발췌 없음',prompt].join('\n\n');
-}
-async function intercept(chat,_size,_abort,type) {
-    if(trial || choice.value==='current') clearTrial();
-    reset();
-    const settings=options();
-    if(!settings.enabled || !ctx().getCurrentChatId() ||
-        ![undefined,'','normal','continue','regenerate','swipe','group_chat'].includes(type)) return;
-    const t=active={settings,rows:scene(chat),type,room:room(),actor:ctx().characterId,controller:new AbortController(),note:'기본'};
-    try{
-        if(settings.mode==='helper'){
-            t.plan=await helper(t.rows);
-            t.note='기존 AI · 행동 제안';
-        } else if(['jev','server'].includes(settings.mode) && t.rows.length) {
-            t.scores=await evaluate(t.rows,settings.mode,t.controller);
-            t.note='Jev · 정체 '+t.scores.stalled.toFixed(2)+' · 선택 대기 '+t.scores.decision.toFixed(2);
-        }
-    }catch(e){t.note=errorText(e)+' → 기본 모드';}
-    if(active!==t) return;
-    status.textContent=t.note;
-    apply(t);
-}
-function install(){
-    if(document.getElementById(root.id)) return;
-    const host=document.querySelector('#extensions_settings2, #extensions_settings');
-    if(!host) return;
-    host.append(root);
-    globalThis.yuniRpDirectorIntercept=(...args)=>intercept(...args).catch(()=>{reset();debug.textContent='지시 생성 실패';});
-    const {eventSource:bus,eventTypes:events}=ctx();
-    bus.on(events.WORLD_INFO_ACTIVATED,entries=>{
-        if(!active || !Array.isArray(entries)) return;
-        active.lore=pickLore(entries,active.rows);
-        apply(active);
-    });
-    bus.on(events.CHAT_CHANGED,changeChat);
-    bus.on(events.GENERATION_STARTED,(_type,_args,dry)=>{if(!dry && trial)clearTrial();});
-    for(const k of ['GENERATION_STOPPED','MESSAGE_EDITED','MESSAGE_DELETED','MESSAGE_SWIPED']){
-        bus.on(events[k],()=>{if(trial || choice.value==='current')clearTrial();});
+
+// Tests fail explicitly. Normal RP can always continue without a provider.
+async function analyze(data,settings,controller,profile,strict=false) {
+    let scores,plan;
+    const notes=[];
+    const useJev=['jev','server'].includes(settings.mode);
+    if(useJev && data.rows.length){
+        try{
+            scores=await evaluate(data.rows,settings.mode,controller);
+            notes.push('Jev · '+describeScores(scores));
+            if(!Number.isFinite(scores.hook))notes.push('구형 응답 · 서버 플러그인 갱신 권장');
+        }catch(e){if(strict)throw e;notes.push('Jev · '+errorText(e));}
     }
-    for(const k of ['GENERATION_ENDED','GENERATION_STOPPED','MESSAGE_SWIPED','MESSAGE_EDITED','MESSAGE_DELETED']){
-        bus.on(events[k],reset);
+    if(!controller.signal.aborted && (settings.mode==='helper'||(useJev&&settings.combine===true))){
+        try{
+            plan=await helper(data.rows,data,profile,scores);
+            notes.push('기존 AI · 행동 제안 수신');
+        }catch(e){if(strict)throw e;notes.push('기존 AI · '+errorText(e));}
+    }
+    if(!scores&&!plan)notes.push('기본 모드');
+    return {scores,plan,note:notes.join(' / ')};
+}
+function render(view){
+    if(view.profile)el('#rpd-preset').textContent=describeProfile(view.profile);
+    status.textContent=view.note;
+    debug.textContent=[
+        view.note,
+        view.notes?.join(' · '),
+        view.lore?.notes?.join(' · '),
+        view.lore?.sources?.length?'참조 · '+view.lore.sources.join(', '):'추가 설정 없음',
+        view.location && [view.location,view.delivery].join(' · '),
+        view.prompt
+    ].filter(Boolean).join('\n\n');
+}
+const runtime=createRuntime({ctx,analyze,render,clearTrial});
+function install(){
+    if(document.getElementById(root.id))return;
+    const host=document.querySelector('#extensions_settings2, #extensions_settings');
+    if(!host)return;
+    host.append(root);
+    globalThis.yuniRpDirectorIntercept=(...args)=>runtime.intercept(...args).catch(()=>{
+        runtime.reset();
+        debug.textContent='이번 턴 지시 등록 실패';
+    });
+    const {eventSource:bus,eventTypes:events}=ctx();
+    const on=(key,handler)=>{
+        if(!events[key])return;
+        bus.on(events[key],(...args)=>{
+            try{handler(...args);}
+            catch{debug.textContent='확장 이벤트 처리 실패 · '+key;}
+        });
+    };
+    runtime.bind(on);
+    on('CHAT_CHANGED',changeChat);
+    for(const k of ['PRESET_CHANGED','OAI_PRESET_CHANGED_AFTER']){
+        on(k,()=>{clearTrial();showProfile();});
+    }
+    on('GENERATION_STARTED',(_type,_args,dry)=>{if(!dry&&trial)clearTrial();});
+    for(const k of ['GENERATION_STOPPED','MESSAGE_EDITED','MESSAGE_DELETED','MESSAGE_SWIPED','MESSAGE_SWIPE_DELETED']){
+        on(k,()=>{if(trial||choice.value==='current')clearTrial();});
     }
     refresh();
 }

@@ -14,3 +14,13 @@
 #yuni-rpd .rpd-pair pre {margin:6px 0;max-height:48vh}
 #yuni-rpd #rpd-progress {display:block;padding:6px 0}
 #yuni-rpd .rpd-controls,#yuni-rpd details {min-width:0}
+#yuni-rpd .rpd-controls, #yuni-rpd .rpd-key {grid-template-columns:minmax(0,1fr)}
+#yuni-rpd .rpd-controls :is(button,input,select,pre,details) {box-sizing:border-box; min-width:0}
+#yuni-rpd input[type=password] {width:100%;font-size:16px;padding:8px}
+#yuni-rpd label {min-height:42px;cursor:pointer}
+#yuni-rpd input[type=checkbox] {flex:none;width:22px;height:22px;accent-color:#d79d28}
+#yuni-rpd .rpd-on::before {content:"● ";color:#d79d28}
+#yuni-rpd button {justify-content:center;white-space:normal;overflow-wrap:anywhere}
+#yuni-rpd #rpd-status:not(:empty),#yuni-rpd #rpd-preset {border-inline-start:3px solid #d79d28;padding-inline-start:9px;display:block}
+#yuni-rpd summary {min-height:42px;box-sizing:border-box;font-weight:600}
+#yuni-rpd button:disabled {opacity:.6}
