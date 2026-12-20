@@ -28,3 +28,7 @@
 #yuni-rpd .rpd-copy button {flex:1 1 120px}
 #yuni-rpd #rpd-copy-manual {width:100%;box-sizing:border-box;font-size:16px;user-select:text;-webkit-user-select:text}
 #yuni-rpd #rpd-copy-status:not(:empty) {display:block;margin-top:6px}
+#yuni-rpd #rpd-open {background:#ffda68;color:#31280f;font-weight:700;padding:10px;border-radius:9px;opacity:1}
+#yuni-rpd-mini {display:inline-flex;align-items:center;justify-content:center;align-self:center;flex:0 0 33px;width:33px;height:36px;background:transparent;color:var(--SmartThemeBodyColor,inherit);border:0;border-radius:8px;padding:4px;cursor:pointer}
+#yuni-rpd-mini svg{height:21px;width:21px}
+#yuni-rpd-mini.rpd-live{color:#9a7014;background:#ffdf88}

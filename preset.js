@@ -9,6 +9,22 @@ const detectors = {
     repetition: /repeti|repea(?:t|ting)|redundan|반복|중복|되풀이/iu,
 };
 const labels={pace:'속도',detail:'묘사·분량',initiative:'주도권',format:'형식',pov:'시점',agency:'유저 자율성',repetition:'반복'};
+// Distinguish positive guidance, explicit boundaries, and unclassified mentions.
+// Denials win if clauses disagree. The raw text never leaves this module.
+function meaning(input, rules, unknown){
+    if(unknown)return {initiative:'unknown', pace:'unknown', detail:'unknown',style:'unknown'};
+    const denied=/(?:\b(?:never|cannot|must not|do not|don't|avoid|forbid\w*|no|not)\b[^.!?\n;]{0,60}(?:proactive|initiat|autonom|progress|advanc|introduc|push|drive|new (?:events|scenes|plot))|(?:proactive|initiative|advancement|autonomy)[^.!?\n;]{0,25}(?:forbidden|prohibited|disabled)|\b(?:wait|pause|stop) (?:until|for) (?:the )?(?:user|player)|(?:사용자|유저|플레이어)[^.!?\n;]{0,30}(?:기다|때까지|결정 후)|(?:능동|주도|자율|전개|진행|사건)[^.!?\n;]{0,35}(?:금지|하지\s*마|않|말 것|제한|안\s*됨|없다))/iu;
+    const positive=/(?:\b(?:proactive|initiative|autonomous|autonomously)\b|(?:advance|drive|move|push)[^.!?\n;]{0,18}(?:scene|plot|story|narrative)|능동|자발|주도|자율|(?:서사|이야기|장면).{0,10}(?:진행|이끌))/iu;
+    const slowBurn=/slow[ -]?burn|슬로[우]?\s*번/giu;
+    const paceText=input.replace(slowBurn,'');
+    const paced=detectors.pace.test(paceText);
+    return {
+        initiative:denied.test(input)?'forbid':positive.test(input)?'support':rules.initiative?'unclear':'none',
+        pace:paced?'explicit':rules.pace?'relationship':'none',
+        detail:rules.detail?'explicit':'none',
+        style:rules.pov||/\b(?:language|voice|prose|style|tense|narrat\w* person)\b|문체|시제|말투|언어|한국어|영어/iu.test(input)?'explicit':'none',
+    };
+}
 let previous;
 export function inspectPreset(ctx,type='normal'){
     let name='', source=[], unknown=false;
@@ -45,7 +61,11 @@ export function inspectPreset(ctx,type='normal'){
         notes.push('구조 확인 제한 · 속도·묘사·주도권 보류');
     }
     if(!notes.length)notes.push('명시적 규칙 미감지');
-    const result={name,notes,rules};
+    const policy=meaning(input,rules,unknown);
+    if(policy.initiative==='forbid')notes.push('주도 제한 우선');
+    if(policy.initiative==='support')notes.push('능동 행동 지원');
+    if(policy.pace==='relationship')notes.push('관계 속도만 유지');
+    const result={name,notes,rules,policy};
     previous={input,name,unknown,result};
     return result;
 }
