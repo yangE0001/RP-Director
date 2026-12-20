@@ -25,11 +25,11 @@ export function miniPanel(c,d,s,v,skipped){
         '<div class="miniStatus">'+e(controls.mode[1][s.mode])+' · '+(s.enabled?'':'켜면 ')+e(costLabel(s))+'</div>'+
         (!s.enabled&&p.selected?btn(e(p.scope)+' 기본값으로 켜기 '+I(20),'activate','primary apply'):'')+
         (s.writer&&!usesWriter(s)?btn('작가 설정 끄기','set:writer','route'):'')+
-        (s.enabled&&last?'<div class="miniBrief">'+e(message)+'<small>'+e(stripScores(last))+'</small></div>':'')+
+        (s.enabled&&last?'<div class="miniBrief">'+e(message)+'<small>'+e(stripScores(last))+'</small></div>'+guardAlert(last.guard):'')+
         '<div class="takeTools">'+btn(skipped?'생략 취소':'한 턴 생략','skip','btn')+btn('재분석','preview','btn')+
         btn(v?'현재 분석':'로그',v?'latest':'tab:7','btn')+'</div>','quickTop')+
         card(two('<h3>빠른 설정</h3>',btn('기본값 관리'+I(8),'defaults','route'))+controlsHtml+
-        '<small>Jev와 기존 AI는 최근 대화를 전송해. 작가 모드는 카드와 기록 일부도 전송하고 추가 요금이 들 수 있어.</small>','quickFields')+
+        '<small>Jev와 기존 AI에 최근 대화를 보내. 작가 모드는 카드와 기록 일부, 가족관계·생사 지침도 기존 AI에 보내며 추가 요금이 들 수 있어.</small>','quickFields')+
         '</div>';
 }
 export function defaultPanel(c,s){
@@ -70,17 +70,58 @@ export function bars(scores,previous){
             '<time>'+(ok?n.toFixed(2):'–')+'</time>'+(delta?'<small>'+change+'</small>':'')+'</div>';
     }).join('')+(delta?'<small>오른쪽은 같은 화자의 직전 판독 대비 변화야.</small>':'')+'</div>';
 }
-function observationRows(extra={}){
+// Only enum labels and aggregate counts belong in the continuity report.
+const count=n=>Number.isSafeInteger(n)&&n>0?n:0;
+function guardLabel(g){
+    if(g?.status==='conflict')return '설정 충돌 의심';
+    if(g?.status==='review')return '설정 확인 필요';
+    if(g?.status==='pending')return '출력 대기';
+    if(g?.status==='clear'&&count(g.known))return '충돌 표현 미감지';
+    return '생사 미검증';
+}
+export function guardWarning(g){
+    return g?.status==='conflict'||g?.status==='review'?guardLabel(g):'';
+}
+export function guardAlert(g){
+    const label=guardWarning(g);
+    return label?'<span class="guardAlert" role="status">'+label+(g.held?' · 자동 기록 보류':'')+'</span>':'';
+}
+function continuity(g){
+    if(!g)return '';
+    const flag=guardWarning(g);
+    const claim=g.reason==='death'?'사망':g.reason==='alive'?'생존':g.reason==='relationship'?'가족관계':'가족관계·생사';
+    const delivery=g.delivery==='seen'?'조립된 프롬프트에서 보호 지침 확인':
+        g.delivery==='missing'?'조립된 프롬프트에서 보호 지침을 찾지 못했어.':'보호 지침 조립 여부 미확인';
+    const details=[
+        '로어북 검토 '+count(g.scanned)+'건',
+        '보호 근거 · 활성 로어북 '+count(g.active)+'건 · 미발동 '+count(g.loaded)+'건 · 카드 '+count(g.card)+'건',
+        '생사 명시 '+count(g.known)+'건'+(count(g.ambiguous)?' · 근거가 모호한 항목 '+count(g.ambiguous)+'건':''),
+        g.overflow&&'로어북의 토큰 예산을 초과했어.',
+        delivery,
+        count(g.originalChecked)?'보호에 쓴 활성 항목 원문과 일치 '+count(g.originalFound)+' / '+count(g.originalChecked)+'건 · 변환·생략 시 일치하지 않을 수 있어.':
+            '실리태번의 로어북 원문 전달 여부는 별도 확인이 필요해.',
+        g.shared&&'기존 AI에도 보호 지침을 보냈어.',
+        count(g.filtered)&&'연출·기록 후보 '+count(g.filtered)+'건 제외',
+        '일부 한국어·영어 표현만 대조해. 비유나 인용은 잘못 판단할 수 있어.',
+    ].filter(Boolean);
+    return '<section class="guard'+(flag?' warn':'')+'">'+
+        '<b role="status">가족관계·생사 대조 · '+guardLabel(g)+'</b>'+
+        (flag?'<p>'+claim+' 표현을 확인해 줘. '+(g.held?'이번 턴 자동 기록은 보류했어. ':'')+
+            '오류라면 실리태번에서 해당 답변을 편집하거나 스와이프해 줘.</p>':'')+
+        '<details><summary>대조 근거와 한계</summary><small>'+details.map(e).join('<br>')+'</small></details></section>';
+}
+function observationRows(extra={},guard){
     const items=Object.entries(metrics).filter(([k])=>scoreOk(extra[k]));
     if(!items.length)return '';
     const group=(label,entries)=>!entries.length?'':'<h3>'+label+'</h3>'+entries.map(([key,name])=>{
         const value=extra[key];
-        const caption=key==='opportunity'?(value?'가능':'보류'):value.toFixed(2);
+        const unverified=key==='conflict'&&value===0&&!count(guard?.known);
+        const caption=unverified?'미검증':key==='opportunity'?(value?'가능':'보류'):value.toFixed(2);
         return two('<span>'+e(name)+'</span>','<time>'+caption+'</time>');
     }).join('');
     const fromWriter=([k])=>['initiative','rapport','conflict'].includes(k);
     return '<details class="hints"><summary>추가 판독 · '+items.length+'개</summary>'+
-        group('대화에서 계산',items.filter(x=>!fromWriter(x)))+group('작가 AI 추정',items.filter(fromWriter))+
+        group('대화에서 계산',items.filter(x=>!fromWriter(x)))+group('작가 AI 추정 · 출력 전',items.filter(fromWriter))+
         '<small>이전 발화 기준 추정치야. 표현 변화는 단어 차이, 행동 다양성은 동작 표현 차이야. 감정 변화는 Jev 감정 점수 차이의 절댓값이야.</small></details>';
 }
 export function logDetail(v,previous){
@@ -89,9 +130,9 @@ export function logDetail(v,previous){
         v.tokens>0&&'약 '+v.tokens+' 토큰',Number.isFinite(v.refs)&&'공개 참조 '+v.refs+'건'].filter(Boolean);
     const details=[v.location,v.delivery,v.result&&'출력 관찰 · '+v.result,v.review].filter(Boolean).map(e);
     return '<div class="logPanel">'+(v.brief?'<p class="verdict">'+e(v.brief)+'</p>':'')+
-        '<p class="execution">'+e(stripScores(v))+'</p>'+bars(v.scores,previous||v.previousScores)+
+        '<p class="execution">'+e(stripScores(v))+'</p>'+continuity(v.guard)+bars(v.scores,previous||v.previousScores)+
         (what?'<div class="reasons">'+what.split(' · ').map(t=>tag(t)).join('')+'</div>':'')+
-        '<p class="delivery">'+details.join('<br>')+'</p>'+observationRows(v.extra)+
+        '<p class="delivery">'+details.join('<br>')+'</p>'+observationRows(v.extra,v.guard)+
         '<div class="counts">'+stats.map(x=>'<span>'+e(x)+'</span>').join('')+'</div>'+
         (v.prompt?'<textarea class="large" readonly id="previewText" aria-label="이번 주입문">'+e(v.prompt)+'</textarea>'+btn('주입문 복사','copy','btn'):
         empty('이전 턴이나 보호 중인 주입문 원문은 여기에서 표시하지 않아.'))+'</div>';

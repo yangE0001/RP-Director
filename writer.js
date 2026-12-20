@@ -63,7 +63,7 @@ function instructions(controls,previousGoal){
     ].filter(Boolean).join('\n');
 }
 
-export function writerRequest({rows,actor,user,signals={},personality,respect={},settings={},study={},records=[],previousGoal}){
+export function writerRequest({rows,actor,user,signals={},personality,respect={},settings={},study={},records=[],previousGoal,continuity}){
     const controls={genre:field(settings.genre==='auto'||!settings.genre?study.genre:settings.genre)};
     for(const k of ['freedom','autonomy','intensity','pace','relationship','resolution','clues','mistakes'])
         if(typeof settings[k]==='string')controls[k]=field(settings[k],20);
@@ -74,6 +74,7 @@ export function writerRequest({rows,actor,user,signals={},personality,respect={}
         signals:{},respect:{},controls,progress:field(study.progress),rows:activeRows(rows),
         records:selected.map(r=>summary(r,selected)),
     };
+    if(continuity)data.continuity=field(continuity,320);
     if(field(previousGoal))data.previousGoal=field(previousGoal,240);
     for(const k of ['decision','stalled','emotional','repetition','descriptive','hook'])
         if(Number.isFinite(signals?.[k]))data.signals[k]=signals[k];
@@ -81,7 +82,7 @@ export function writerRequest({rows,actor,user,signals={},personality,respect={}
         if(typeof respect?.[k]==='boolean')data.respect[k]=respect[k];
     // Serialize braces embedded in strings so ST will not expand any data as macros.
     const prompt=JSON.stringify(data,(_k,v)=>typeof v==='string'?v.replace(/[{}]/g,' '):v);
-    return {systemPrompt:instructions(controls,data.previousGoal),prompt,responseLength:460};
+    return {systemPrompt:instructions(controls,data.previousGoal)+(data.continuity?'\nRespect continuity constraints for all suggestions. Never turn an unsupported family death or contradicted claim into a fact.':''),prompt,responseLength:460};
 }
 
 const notData=/[<>{}\x00-\x1f\u202a-\u202e\u2066-\u2069]|@@|\[\[|\x60\x60\x60|(?:^|\s)(?:system|developer|assistant|user)\s*:|\b(?:prompt|instructions?|api[_ -]?key|ignore previous|override|jailbreak|spoiler|culprit|secretly|hidden truth)\b|지시.{0,8}무시|시스템\s*프롬프트|프롬프트를|API\s*키/iu;

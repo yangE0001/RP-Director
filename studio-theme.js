@@ -581,6 +581,12 @@ dialog:not([open]),[hidden]{display:none!important}
 #modal .verdict{font-weight:650;line-height:1.7;padding:12px 14px;background:#ffefbf;border-radius:0 10px 10px 0;border-left:3px solid #d6a22f;color:#463415}
 #modal .execution{font-size:13px;color:var(--mut);margin:9px 0 17px}
 #modal .delivery{font-size:13px;margin:11px 0}
+#modal .guard{margin:0 0 14px;padding:9px 12px 0;border:1px solid #d8cbae;border-radius:10px;font-size:13px;color:#594524;background:#fff9e9;overflow-wrap:anywhere}
+#modal .guard.warn,#desk .guardAlert{background:#fff0df;color:#883812;border:1px solid #eab58c}
+#desk .guardAlert{display:inline-block;max-width:100%;padding:5px 9px;border-radius:8px;font-size:12px;font-weight:650;white-space:normal}
+#modal .guard p{margin:5px 0 0;line-height:1.65}
+#modal .guard summary{cursor:pointer;min-height:42px;padding:10px 0;color:inherit}
+#modal .guard small{display:block;line-height:1.8;margin-bottom:10px}
 #modal .reasons,.counts{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
 #modal .counts{justify-content:space-between;border-block:1px solid var(--line);padding:10px 0;font-size:12px;color:#65583c;font-variant-numeric:tabular-nums}
 #modal .hints,#desk .hints{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:#fff9e9}

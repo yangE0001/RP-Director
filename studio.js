@@ -1,6 +1,6 @@
 import { css,I } from './studio-theme.js';
 import {e,btn,tag,card,head,stack,row,two,empty,line,select,sw,setting,stripScores} from './studio-elements.js';
-import {miniPanel,defaultPanel,defaultDialog,bars,logDetail,voicePanel} from './studio-panels.js';
+import {miniPanel,defaultPanel,defaultDialog,bars,logDetail,voicePanel,guardAlert,guardWarning} from './studio-panels.js';
 import {isVoicePin,voicePin,voiceFor} from './voice.js';
 import {enablingWriter,preferences,isJev,costLabel} from './preferences.js';
 import { controls,usesWriter } from './studio-settings.js';
@@ -14,7 +14,7 @@ const snippet=(text,n=80)=>text.length>n?text.slice(0,n)+'…':text;
 const pad=(n,size=2)=>String(n).padStart(size,'0');
 const str=t=>String(t||'').trim();
 const filmTitle=t=>snippet(t.replace(/\s+/g,' '),24);
-const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β1</small></div></div>';
+const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β2</small></div></div>';
 export function dashboardData(c){
     const chat=c.chat||[],people=new Map(),scenes=[];
     let turns=0;
@@ -52,12 +52,12 @@ function frames(d){
 function summary(d,s,v){
     const last=d.logs[0],note=v?.brief||v?.notes?.join(' · ')||stripScores(v)||last?.brief||last?.summary||'아직 연출 기록이 없어. 현재 대화로 미리보기를 실행할 수 있어.';
     return row(tag(s.enabled?controls.intensity[1][s.intensity]+' 연출':'연출 꺼짐',true)+tag(s.genre==='auto'?d.info.genre:s.genre)+tag(v?.preview?'미리보기':d.info.progress))+
-        '<div class="quote">'+e(note)+'</div>'+row(I(16)+'<small>유저 선택 보호 · 문체 유지 '+controls.styleMode[1][s.styleMode]+'</small>');
+        '<div class="quote">'+e(note)+'</div>'+guardAlert((v||last)?.guard)+row(I(16)+'<small>유저 선택 보호 · 문체 유지 '+controls.styleMode[1][s.styleMode]+'</small>');
 }
 function controlsPage(s,c){
     const block=(i,title,keys,tip='')=>card(head(i,title)+keys.map(k=>setting(s,k)).join('')+(tip?'<p class="note">'+e(tip)+'</p>':''));
     return '<div class="cols">'+block(0,'연결과 작가',['enabled','mode','combine','writer','explore'],
-        '기본은 로컬. Jev는 최근 대화와 이름을 전송해. 기존 AI 또는 Jev 결합 시 추가 과금이 가능해. 작가 모드는 관련 기록·노출용 단서도 기존 AI에 전송하고 채팅에 기록해.')+
+        '기본은 로컬이야. Jev에 최근 대화와 이름을 보내. 기존 AI와 Jev는 요금이 들 수 있어. 작가 모드는 기록·노출용 단서와 가족관계·생사 지침도 기존 AI에 보내고, 기록은 채팅에 남겨. 미발동 탐색을 켜면 태그 없는 항목도 가족관계와 생사에 한해 살펴봐.')+
         defaultPanel(c,s)+
         block(6,'장면 연출',['genre','intensity','freedom','autonomy','pace','relationship','resolution'])+
         block(3,'연속성',['clues','mistakes','offstage','styleMode','detail','spoilers'])+
@@ -183,7 +183,8 @@ export function mountStudio(api){
         case 6:return controlsPage(s,c);
         case 7:return stack(card(head(7,'판독 이력')+row(btn('재분석','preview','btn')+(v?btn('현재 분석','latest','btn'):''))+
             empty('최대 80개 · 출력 변화는 문장 비교에 따른 추정이야. 주입문 원문은 저장하지 않아.')+
-            (d.logs.map((l,i)=>line('#'+l.at+' · '+l.actor,stamp(l.time)+' · '+(l.brief||l.result)+' · '+l.delivery,'log:'+i)).join('')||empty('아직 저장된 판독이 없어.'))));
+            (d.logs.map((l,i)=>line(['#'+l.at,l.actor,guardWarning(l.guard)].filter(Boolean).join(' · '),
+                stamp(l.time)+' · '+(l.brief||l.result)+' · '+l.delivery,'log:'+i)).join('')||empty('아직 저장된 판독이 없어.'))));
         }
     }
     function draw(){
@@ -195,11 +196,20 @@ export function mountStudio(api){
         d=dashboardData(c);setClock(s.enabled&&!mini&&tab===0);
         desk.classList.toggle('compact',mini);
         shell.innerHTML=(mini?'':'<aside>'+brand+'<nav><span class="cap">WORKSPACE</span>'+[0,1,2,3,4].map(nav).join('')+
-            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β1</div></div></aside>')+
+            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β2</div></div></aside>')+
             '<section><header class="between">'+(mini?brand:'<div class="desk row">'+I(2)+e(snippet(str(c.getCurrentChatId()),30))+'</div><div class="mob">'+brand+'</div>')+
             row((mini?btn('감독실'+I(8),'tab:0','route'):btn(I(18),'mini','btn','미니 감독')+sw(s,'enabled'))+btn(I(9),'close','icon','닫기'))+
             '</header><main>'+(mini?'':'<div class="between" id="title"><h1>'+labels[tab]+'</h1>'+tag(controls.mode[1][s.mode],true)+'</div>')+
             page()+'</main></section>'+(mini?'':'<div class="mob dock">'+[0,1,2,3].map(nav).join('')+btn(I(12)+'전체','menu',tab>=4?'on':'')+'</div>');
+        // The reply may arrive while the current analysis is already on screen.
+        const panel=modal.open&&modal.querySelector?.('#liveAnalysis');
+        if(panel&&v){
+            const expanded=Array.from(panel.querySelectorAll('details'),x=>x.open);
+            const scroll=modal.scrollTop;
+            panel.innerHTML=logDetail(v);
+            panel.querySelectorAll('details').forEach((x,i)=>{x.open=!!expanded[i];});
+            modal.scrollTop=scroll;
+        }
     }
     function refresh(reset=false){
         if(reset){clearTimeout(timeout);closeModal();unlocked=false;selected='';filter='all';q('#toast').textContent='';}
@@ -245,7 +255,7 @@ export function mountStudio(api){
         const enable=()=>applySettings(patch,'감독과 작가 모드를 켰어.');
         if(usesWriter(s))return enable();
         return ask('작가 모드 켜기',(isJev(s)?'Jev와 기존 AI를 결합해. ':'실리태번의 기존 AI를 사용해. ')+
-            '감독을 켜고 매 턴 최근 대화와 인물 설정, 기록 일부를 기존 AI에 보내. 본문 외에 '+costLabel({...s,...patch})+'까지 추가 요금이 들 수 있어.',enable);
+            '감독을 켜고 매 턴 최근 대화, 인물 설정과 기록 일부, 가족관계·생사 지침을 기존 AI에 보내. 본문 외에 '+costLabel({...s,...patch})+'까지 추가 요금이 들 수 있어.',enable);
     }
     function defaultsAction(op,arg){
         if(op==='defaults')return pop('기본값 관리',defaultDialog(c,s));
@@ -304,7 +314,7 @@ export function mountStudio(api){
             if(!s.enabled||api.busy())return notify('연출을 켜고 생성이 끝난 뒤 사용해줘.');
             api.skip();refresh();notify(api.skipped()?'다음 생성 한 번 생략':'생략 취소');
         }
-        if(op==='latest'&&v)pop('현재 분석',logDetail(v));
+        if(op==='latest'&&v)pop('현재 분석','<div id="liveAnalysis">'+logDetail(v)+'</div>');
         if(op==='log')pop('#'+d.logs[n].at+' · '+d.logs[n].actor,logDetail(d.logs[n],d.logs.slice(n+1).find(l=>l.actor===d.logs[n].actor)?.scores));
         if(op==='scene'){
             const m=c.chat[n];if(visible(m)&&!m.extra?.ooc_chat)pop('#'+(n+1)+' · '+m.name,'<div class="body">'+e(prose(m.mes).slice(0,4000))+'</div>'+

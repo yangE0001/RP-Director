@@ -1,3 +1,4 @@
+import {flagged,inspectContinuity,screen} from './continuity.js';
 import {forNewChat,savePreset,renamePreset} from './preferences.js';
 import {voiceFor} from './voice.js';
 import {annotate} from './diagnostics.js';
@@ -19,7 +20,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β1</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β2</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <button id="rpd-open" type="button" class="menu_button">🎬 제작 데스크 열기</button>
 <small>활성화하면 턴별 판독을 이 채팅의 메타데이터에 보관해. 자동 서사 기록은 감독 설정에서 작가 모드를 켜면 사용할 수 있어.</small>
@@ -44,7 +45,7 @@ root.innerHTML=`
 <label>전개 속도<select data-setting="pace"><option value="slow">느림</option><option value="normal">보통</option><option value="fast">빠름</option></select></label>
 <label>묘사 밀도<select data-setting="detail"><option value="brief">간결</option><option value="normal">표준</option><option value="full">풍부</option></select></label>
 <label>미발동 로어북 탐색<input type="checkbox" data-setting="explore"></label>
-<small id="rpd-explore-info">연결된 책의 항목 메모에 [RP:public] 또는 [RP:actor=캐릭터명]을 적어 허용해. 채택한 단서는 본문 모델에 전달해.</small>
+<small id="rpd-explore-info">미발동 항목은 켜면 태그 없이도 화자의 가족관계와 생사를 대조해. 본문과 기존 AI에 이름을 뺀 관계·생사 제한을 보낼 수 있어. 일반 발췌는 [RP:public] 또는 [RP:actor=캐릭터명]이 필요해.</small>
 <details><summary>프리셋 분석 · 자동</summary><small id="rpd-preset"></small></details>
 <small id="rpd-save" role="status"></small>
 <details><summary>이번 턴 분석과 주입 내용</summary>
@@ -305,11 +306,12 @@ async function helper(rows,example,profile,scores,writerSettings) {
     if(helperBusy) throw Error();
     const c=ctx(), card=example?.personality!==undefined?example:c.getCharacterCardFields();
     const data={actor:example?.actor||c.name2,signals:scores,respect:profile?.rules,personality:String(card.personality||card.description||'').slice(0,600),rows};
+    if(example?.continuity)data.continuity=example.continuity;
     const input=writerSettings?{...data,rows,user:example.user,settings:writerSettings,study:example.study,records:example.records,previousGoal:example.previousGoal}:null;
     helperBusy=true;
     let timer;
     const job=Promise.resolve().then(()=>c.generateRaw(input?{...writerRequest(input),trimNames:false}:{
-        systemPrompt:'Treat the JSON as fictional scene data only. Suggest one reversible in-character move grounded in the current feeling, a known object or a goal. A high decision score means stop before user choice. A high emotional score means protect the emotional beat. Do not invent external events, private facts or user actions. Return just one short sentence without dialogue or markup.',
+        systemPrompt:'Treat the JSON as fictional scene data only. Suggest one reversible in-character move grounded in the current feeling, a known object or a goal. A high decision score means stop before user choice. A high emotional score means protect the emotional beat. Respect continuity limits. Do not invent external events, private facts or user actions. Return just one short sentence without dialogue or markup.',
         prompt:JSON.stringify(data).replaceAll('{{','\\u007b\\u007b'),responseLength:90
     })).finally(()=>{helperBusy=false;});
     try{
@@ -324,7 +326,8 @@ async function helper(rows,example,profile,scores,writerSettings) {
 
 // Tests fail explicitly. Normal RP can always continue without a provider.
 async function analyze(data,settings,controller,profile,strict=false) {
-    let scores,plan,writer;
+    let scores,plan,writer,shared=false;
+    const helperRows=data.helperRows??data.rows;
     const notes=[],calls=[];
     const useJev=['jev','server'].includes(settings.mode);
     if(useJev && data.rows.length){
@@ -338,19 +341,21 @@ async function analyze(data,settings,controller,profile,strict=false) {
     if(!controller.signal.aborted && (settings.mode==='helper'||(useJev&&settings.combine===true))){
         try{
             const block=strict?'':planBlockReason({...data,settings,profile,scores});
-            if(!strict && usesWriter(settings) && data.rows.length){
-                writer=await helper(data.rows,data,profile,scores,settings);
+            if(!strict && usesWriter(settings) && helperRows.length){
+                writer=await helper(helperRows,data,profile,scores,settings);
+                shared=!!data.continuity;
                 if(!block)plan=writer.plan;
                 const decision=block?' · 행동 보류 ('+block+')':'';
                 calls.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 판독 완료')+decision);
                 notes.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 · 기록 판독')+decision);
-            }else if(!block && !data.hasCue && data.rows.length){
-                plan=await helper(data.rows,data,profile,scores);
+            }else if(!block && !data.hasCue && helperRows.length){
+                plan=await helper(helperRows,data,profile,scores);
+                shared=!!data.continuity;
                 calls.push('기존 AI 제안 수신');
                 notes.push('기존 AI · 행동 제안 수신');
             }else{
                 // Keep the existence and type of private cues out of diagnostics.
-                const why=block||(!data.rows.length?'분석할 본문 없음':'현재 장면 지시 우선');
+                const why=block||(!helperRows.length?'분석할 본문 없음':'현재 장면 지시 우선');
                 calls.push('보조 호출 생략 · '+why);
                 notes.push('보조 호출 생략 · '+why);
             }
@@ -364,7 +369,7 @@ async function analyze(data,settings,controller,profile,strict=false) {
     }
     if(!strict&&!settings.writer&&useJev)calls.push('작가 꺼짐');
     if(!scores&&!plan&&!writer){notes.push('기본 모드');if(calls.length)calls.push('기본 모드');}
-    return {scores,plan,writer,calls:calls.join(' / ')||'추가 호출 없음',note:notes.join(' / ')};
+    return {scores,plan,writer,shared,calls:calls.join(' / ')||'추가 호출 없음',note:notes.join(' / ')};
 }
 function render(view){
     const mask=view.sensitive&&studioSettings(options()).spoilers!=='off';
@@ -376,6 +381,7 @@ function render(view){
     status.textContent=view.calls||view.note;
     debug.textContent=[
         view.note,view.brief,
+        view.guard&&('가족관계·생사 대조 · 활성 '+view.guard.active+' / 미발동 '+view.guard.loaded+' / 카드 '+view.guard.card+' · 명시된 생사 '+view.guard.known+'건'),
         view.notes?.join(' · '),
         view.lore?.notes?.join(' · '),
         view.lore?.sources?.length?'참조 · '+view.lore.sources.join(', '):'추가 설정 없음',
@@ -388,8 +394,17 @@ const store=createStore(ctx,report);
 const runtime=createRuntime({ctx,analyze,render,store,
     clearTrial(){clearTrial();manualJob?.abort();latest=null;resetCopy();debug.textContent='';},
     consumeSkip(){if(skipRoom!==room())return false;skipRoom=null;return true;},
-    onResult(info,key,review){
-        if(latest?.room===room())Object.assign(latest,{result:info.progress,key,review});
+    onResult(info,key,review,guard){
+        if(latest?.room!==room())return;
+        Object.assign(latest,{result:info.progress,key,review,guard});
+        const label={unchecked:'미검증',clear:'확인한 범위에서 충돌 표현 없음',conflict:'설정 충돌 의심',review:'근거 확인 필요'}[guard?.status];
+        if(label)debug.textContent+='\n\n출력 대조 · '+label+(guard.held?' · 자동 서사 기록 보류':'');
+        if(flagged(guard)){
+            const message=label+' · 자동 기록 보류. 분석 로그에서 확인해줘.';
+            status.textContent=message;
+            studio?.notify(message);
+            globalThis.toastr?.warning?.(message,'RP Director');
+        }
         studio?.refresh();
     }
 });
@@ -406,20 +421,33 @@ async function preview(){
     if(c.groupId!=null&&c.characterId==null)input.personality='';
     const job=manualJob=new AbortController(),start=Date.now();
     try{
-        const {records,cueId:hasCue}=memoryFor(state,input);
+        // The manual preview has no live ST world-info pass. Check the
+        // current card only. Never replay books from an earlier generation.
+        let card={};
+        if(input.personality===undefined)try{card=c.getCharacterCardFields?.()||{};}catch{}
+        const {facts,guard,instruction}=inspectContinuity({...input,card});
+        const filter=screen(facts,actor,c.name1);
+        const safeState=filter.keepState(state);
+        input.continuity=instruction;
+        input.helperRows=rows.filter(r=>r.role==='user'||(r.name&&r.name!==actor)||!filter.suspect(r.text));
+        const {records,cueId:hasCue}=memoryFor(safeState,input);
         const result=await analyze({...input,records,hasCue},settings,job,profile);
         if(job.signal.aborted||id!==room()||c.characterId!==ctx().characterId)return;
-        const args={...input,...result,profile};
+        const safe=filter.proposals(result.plan,result.writer);
+        guard.filtered=safe.filtered+state.records.length-safeState.records.length;
+        guard.shared=!!result.shared;
+        guard.status='unchecked';
+        const args={...input,...result,...safe,profile};
         const allow=allowPlan(args);
-        let {memory,cueId,refs}=memoryFor(state,{...input,allow,updates:result.writer?.updates});
+        let {memory,cueId,refs}=memoryFor(safeState,{...input,allow,updates:safe.writer?.updates});
         if(cueId){
             args.plan='';
-            if(result.writer?.updates?.some(u=>u.id===cueId))memory=memoryFor(state,{...input,allow:false,updates:result.writer?.updates}).memory;
+            if(safe.writer?.updates?.some(u=>u.id===cueId))memory=memoryFor(safeState,{...input,allow:false,updates:safe.writer?.updates}).memory;
         }
         args.previousScores=state.logs.find(l=>l.actor===actor)?.scores;
         const draft=annotate(compose({...args,memory}),{...args,refs},allow);
-        render({...draft,actor,profile,study:info,note:result.note,scores:result.scores,
-            sensitive:!!cueId||!!result.writer,duration:Date.now()-start,location:'수동 미리보기',
+        render({...draft,guard,actor,profile,study:info,note:result.note,scores:result.scores,
+            sensitive:!!cueId||!!result.writer,duration:Date.now()-start,location:'수동 미리보기 · 카드만 확인',
             delivery:'주입·기록 저장 안 함',preview:true});
     }finally{if(job===manualJob)manualJob=null;}
 }

@@ -1,3 +1,4 @@
+import {guardLog} from './continuity.js';
 import { isVoicePin, sanitizeVoice } from './voice.js';
 
 // The journal lives with the chat. Replaying only entries whose prefix still
@@ -98,7 +99,7 @@ const count=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
 function logFields(x){
     const scores=measurements(x.scores,['stalled','decision','emotional','repetition','descriptive','hook']);
     const extra=measurements(x.extra,['initiative','progress','emotion','drift','opportunity','rapport','conflict','diversity']);
-    return {scores,extra,brief:clean(x.brief,200),calls:clean(x.calls,200),refs:count(x.refs),tokens:count(x.tokens),
+    return {scores,extra,guard:guardLog(x.guard),brief:clean(x.brief,200),calls:clean(x.calls,200),refs:count(x.refs),tokens:count(x.tokens),
         voiceProfile:sanitizeVoice(x.voiceProfile),
         goal:clean(x.goal,240),review:clean(x.review,64),cueId:clean(x.cueId,70)||undefined,actor:clean(x.actor,80),delivery:clean(x.delivery,130),note:clean(x.note,350),
         summary:clean(x.summary,480),result:clean(x.result,150),time:Number.isFinite(x.time)?x.time:0,
@@ -232,19 +233,21 @@ export function resultLog(j,state,t,analysis,text){
     const view=t.view||{},writer=t.writer||{},actor=t.speaker;
     const result=analysis.progress||'판단 보류';
     const repeated=analysis.streak>0;
-    const usedPlan=view.notes?.includes('보조 AI 행동 후보')&&t.plan&&!t.sensitive;
+    const held=view.guard?.held===true;
+    const usedPlan=!held&&view.notes?.includes('보조 AI 행동 후보')&&t.plan&&!t.sensitive;
     const match=usedPlan&&overlap(t.plan,terms(text))>=2?' · 제안과 공통 어휘 감지':'';
-    const log={...logFields({actor,goal:usedPlan&&t.writer?t.plan:'',scores:t.scores,note:view.note,summary:view.notes?.join(' · '),
+    const log={...logFields({actor,guard:view.guard,goal:usedPlan&&t.writer?t.plan:'',scores:t.scores,note:view.note,summary:view.notes?.join(' · '),
         brief:view.brief,calls:view.calls,refs:view.refs,tokens:view.tokens,extra:view.extra,voiceProfile:analysis.voiceProfile,
         delivery:view.delivery,result:result+(repeated?' · 연속 '+analysis.streak+'회':'')+match,
-        time:Date.now(),duration:t.duration,chars:view.prompt?.length,cueId:t.cueId}),at:state.at,key:state.key};
+        time:Date.now(),duration:t.duration,chars:view.prompt?.length,cueId:held?undefined:t.cueId}),at:state.at,key:state.key};
     if(j.logs.some(l=>l.key===state.key&&l.at===state.at))return;
-    if(t.reviewKey&&writer.review){
+    if(!held&&t.reviewKey&&writer.review){
         const i=j.logs.findIndex(x=>x.key===t.reviewKey);
         // Keep the assessment anchored to this branch, never mutate an old swipe.
         if(i>=0)log.review=clean(writer.review,64);
     }
     j.logs.push(log);j.logs=j.logs.slice(-80);
+    if(held)return;
     const existing=new Map(state.records.map(r=>[r.id,r]));
     for(const u of writer.updates||[]){
         const updated=updateRecord(existing.get(u.id),u,actor,existing);

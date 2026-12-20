@@ -190,3 +190,6 @@ export function selectLore({loaded,activated=[],rows=[],actor,explore=false}){
     }
     return {text:selected.map(hit=>hit.snippet).join('\n'),notes,sources};
 }
+
+// Reuse the same access and content checks for structured continuity facts.
+export {scope,eligible,unsafe,confidential};

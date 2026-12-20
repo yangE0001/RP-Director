@@ -1,3 +1,4 @@
+import {flagged,inspectContinuity,inspectReply,screen} from './continuity.js';
 import {voiceFor} from './voice.js';
 import {annotate} from './diagnostics.js';
 import {read,snapshot,memoryFor,resultLog,editJournal} from './ledger.js';
@@ -38,7 +39,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
     function current(t){
         if(!t || active!==t || t.controller.signal.aborted)return false;
         const now=ctx();
-        return t.room===room(now) && t.actor===now.characterId && t.api===now.mainApi && settingsFor(now).enabled;
+        return t.room===room(now) && t.meta===now.chatMetadata && t.actor===now.characterId && t.api===now.mainApi && settingsFor(now).enabled;
     }
     function clearPrompt(){
         active?.controller.abort();
@@ -49,7 +50,20 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         clearTimeout(expiry);late=null;
         clearPrompt();
     }
-    function apply(t){
+    function assess(t){
+        t.originals=new Set();
+        const input={onActive:e=>t.originals.add(e.content),loaded:t.loaded,activated:t.activated,actor:t.speaker,user:t.user,rows:t.rows,
+            explore:t.settings.explore,card:t.card};
+        const {facts,guard,instruction,error}=inspectContinuity(input);
+        t.facts=facts;
+        t.continuity=instruction;
+        t.guard={...guard,overflow:!!t.overflow,shared:t.sent===instruction};
+        t.checkError=error;
+        return screen(facts,t.speaker,t.user);
+    }
+    // Re-evaluate optional suggestions as soon as ST supplies more evidence.
+    // Recomputing this view never submits another model request.
+    function apply(t,filter=assess(t)){
         if(!current(t)||t.sealed)return;
         let lore;
         if(t.loaded||t.activated){
@@ -58,15 +72,66 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
                     rows:t.rows,explore:t.settings.explore===true});
             }catch{lore={notes:['로어북 분석 오류 · 추가 참조 생략']};}
         }
+        const state=filter.keepState(t.state);
+        const screened=filter.proposals(t.result?.plan,t.result?.writer);
+        t.guard.filtered=screened.filtered+(t.state?.records.length||0)-(state?.records.length||0);
+        t.plan=screened.plan;
+        t.writer=screened.writer;
+        if(state){
+            const options={...t.input,allow:allowPlan({...t,actor:t.speaker}),updates:t.writer?.updates};
+            let m=memoryFor(state,options);
+            if(m.cueId){
+                t.plan='';
+                if(t.writer?.updates?.some(u=>u.id===m.cueId))m=memoryFor(state,{...options,allow:false});
+            }
+            t.memory=m.memory;t.cueId=m.cueId;t.refs=m.refs;
+        }
         const args={...t,actor:t.speaker,lore};
         const draft=annotate(compose(args),args,allowPlan(args));
+        if(t.checkError)draft.notes.push('가족 설정 판독 실패 · 일반 보호만 적용');
+        if(t.memory&&!draft.notes.includes('서사 기록 참조')){
+            draft.refs=Math.max(0,draft.refs-(t.refs||0));
+            t.cueId=undefined;
+        }
         const protectedTurn=Boolean(t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
         t.sensitive=protectedTurn;
         ctx().setExtensionPrompt(ID,draft.prompt,t.location.position,t.location.depth,false);
-        t.view={...draft,lore,profile:t.profile,note:t.note,location:t.location.label,
+        t.view={...draft,lore,guard:t.guard,profile:t.profile,note:t.note,location:t.location.label,
             study:t.study,scores:t.scores,duration:t.duration,sensitive:t.sensitive,actor:t.speaker,
             delivery:'등록 완료 · 조립 결과 미확인'};
         render(t.view);
+    }
+    async function analyzeTurn(t,filter){
+        if(!current(t)||t.analyzing||t.result||t.sealed)return;
+        t.waiting=false;
+        t.analyzing=true;
+        try{
+            filter??=assess(t);
+            const input=t.input,state=filter.keepState(t.state);
+            const {records=[],cueId:hasCue}=state?memoryFor(state,input):{};
+            t.hasPrivate=records.some(r=>r.private);
+            if(filter.suspect(input.previousGoal)){
+                delete input.previousGoal;
+                t.reviewKey=undefined;
+            }
+            // Writer evidence is taken from the last NPC replies, not from
+            // the pending generation. Exclude suspect replies on the next
+            // turn as well, including legacy hallucinations and clipped text.
+            const helperRows=t.rows.filter((r,i)=>r.role==='user'||
+                !(t.quarantined.has(i)||((!r.name||r.name===t.speaker)&&filter.suspect(r.text))));
+            const result=await analyze({...input,study:t.study,type:t.type,records,hasCue,helperRows,
+                continuity:t.continuity},t.settings,t.controller,t.profile);
+            if(!current(t))return;
+            t.result=result||{};
+            Object.assign(t,result);
+            if(result?.shared)t.sent=t.continuity;
+            t.guard.shared=!!result?.shared;
+            t.duration=Date.now()-t.start;
+            t.ready=true;
+            apply(t,filter);
+        }catch{
+            if(active===t){reset();render({note:'확장 처리 실패 · 이번 생성의 지시 생략'});}
+        }finally{t.analyzing=false;}
     }
     async function intercept(chat,_size,_abort,type) {
         reset();
@@ -89,56 +154,70 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             try{state=read(c,history);}catch{store?.report('기록을 읽지 못해 이번에는 대화만 분석해.');}
             t.study=voiceFor(history,speaker,info,state);
             t.previousScores=state?.logs.find(l=>l.actor===speaker)?.scores;
-            const input={actor:speaker,user:c.name1,rows:t.rows,settings};
-            const {records=[],cueId:hasCue}=state?memoryFor(state,input):{};
+            t.start=start;t.user=c.name1;t.state=state;
+            t.input={actor:speaker,user:c.name1,rows:t.rows,settings};
+            try{t.card=c.getCharacterCardFields?.()||{};}catch{t.card={};}
             if(type==='continue'&&state)t.carry=state.records.filter(r=>r.at===state.at);
-            t.hasPrivate=records.some(r=>r.private);
+            t.quarantined=new Set();
+            for(const l of state?.logs||[]){
+                if(!flagged(l.guard)||l.at>history.length||l.at<history.length-40)continue;
+                const row=scene([history[l.at-1]])[0];
+                if(!row)continue;
+                t.rows.forEach((r,i)=>{if(r.role==='character'&&r.name===row.name&&r.text===row.text)t.quarantined.add(i);});
+            }
             const prev=state?.logs[0];
-            // A goal can be assessed only against its own most recent, selected reply.
-            if(prev?.goal && prev.actor===speaker && history.slice(prev.at).every(m=>m.is_user||!visible(m))){
-                input.previousGoal=prev.goal;t.reviewKey=prev.key;
+            if(prev?.goal&&!flagged(prev.guard)&&prev.actor===speaker&&history.slice(prev.at).every(m=>m.is_user||!visible(m))){
+                t.input.previousGoal=prev.goal;t.reviewKey=prev.key;
             }
-            const result=await analyze({...input,study:t.study,type,records,hasCue},settings,t.controller,t.profile);
-            if(!current(t))return;
-            Object.assign(t,result);
-            t.duration=Date.now()-start;
-            if(state){
-                const allow=allowPlan({...t,actor:speaker});
-                const {memory,cueId,refs}=memoryFor(state,{...input,allow,updates:t.writer?.updates});
-                t.refs=refs;
-                t.memory=memory;t.cueId=cueId;
-                if(cueId){
-                    t.plan='';
-                    if(t.writer?.updates?.some(u=>u.id===cueId)){
-                        t.memory=memoryFor(state,{...input,allow:false,updates:t.writer?.updates}).memory;t.cueId=undefined;
-                    }
-                }
-                
+            // ST 1.19.1 executes the interceptor before its awaited WI scan.
+            // Delay only analysis using the second model. Register a local
+            // fallback now in case another extension cancels the scan.
+            const events=c.eventTypes;
+            if((settings.mode==='helper'||settings.combine&&['server','jev'].includes(settings.mode))&&
+                typeof c.getWorldInfoPrompt==='function'&&events?.WORLDINFO_ENTRIES_LOADED&&
+                events.WORLDINFO_SCAN_DONE&&events.WORLD_INFO_ACTIVATED){
+                t.waiting=t.ready=true;
+                t.calls='로어북 판독 대기 · 미완료 시 로컬 보호';
+                apply(t);
+                return;
             }
-            t.ready=true;
-            apply(t);
+            await analyzeTurn(t);
         }catch{
             if(active===t){reset();render({note:'확장 처리 실패 · 이번 생성의 지시 생략'});}
         }
     }
     function observePrompt(value,dry){
-        if(dry || !current(active) || !active.view || active.sealed)return;
+        if(dry || !current(active) || !active.view || active.sealed || active.analyzing)return;
         const t=active;
         if(typeof value!=='string')return;
         // Never retain, save or display the user's complete assembled request.
         const normalize=s=>s.replace(/\s+/g,' ').trim();
-        const count=normalize(value).split(normalize(t.view.prompt)).length-1;
+        const assembled=normalize(value);
+        const count=assembled.split(normalize(t.view.prompt)).length-1;
+        t.guard.delivery=assembled.includes(normalize(t.continuity))?'seen':'missing';
+        // Match the complete activated text outside our own injection.
+        // A transformed or truncated record is not proof of absence.
+        if(t.originals?.size){
+            const outside=assembled.split(normalize(t.view.prompt)).join(' ');
+            for(const original of t.originals){
+                const needle=normalize(original);
+                if(needle.length<12)continue;
+                t.guard.originalChecked++;
+                if(outside.includes(needle))t.guard.originalFound++;
+            }
+        }
+        t.originals=null;
         t.view.delivery=count===1?'조립된 프롬프트에서 1회 확인':
             count===0?'조립 결과에서 일치 문구 미확인 · 변환 또는 누락 가능':'조립 결과에서 중복 감지';
         t.sealed=true;
-        t.loaded=t.activated=null;
+        t.loaded=t.activated=t.card=t.state=t.result=null;
         render(t.view);
     }
     // Streaming may signal end before receipt. Clear the injection immediately;
     // keep only a short-lived ticket with exact room and input-prefix identity.
     async function receive(id,type){
         const t=active||late;
-        if(!t?.ready||!store||t.received||type==='first_message'||t.cancelled)return;
+        if(!t?.ready||t.analyzing||!store||t.received||type==='first_message'||t.cancelled)return;
         const c=ctx(),idx=Number(id),m=c.chat?.[idx];
         if(!Number.isInteger(idx)||idx!==t.position.at||idx!==c.chat.length-1||
            room(c)!==t.room||t.meta!==c.chatMetadata||!settingsFor(c).enabled||
@@ -150,29 +229,55 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         const text=prose(m.mes);
         if(!text||/^(?:\.{1,3}|…)$/.test(text))return;
         t.received=true;
+        const verdict=inspectReply(text,t.facts,t.speaker,t.user);
+        t.guard={...t.guard,...verdict,held:flagged(verdict)};
+        t.view.guard=t.guard;
         const state=read(c),info=voiceFor(c.chat,t.speaker,study(c.chat,t.speaker),state);
-        await store.write(c,j=>{
-            if(t.cancelled||room(ctx())!==t.room||snapshot(c.chat).key!==state.key)return;
-            if(t.carry?.length&&t.prior&&m.mes.startsWith(t.prior)&&!j.logs.some(l=>l.key===state.key&&l.at===state.at)){
-                for(const r of t.carry)editJournal(j,state,r);
-                const ids=new Set(t.carry.map(r=>r.id));
-                state.records=[...t.carry,...state.records.filter(r=>!ids.has(r.id))];
-            }
-            resultLog(j,state,t,info,text);
-        });
-        if(room(ctx())===t.room&&!t.cancelled)onResult(info,state.key,t.writer?.review);
+        try{
+            await store.write(c,j=>{
+                if(t.cancelled||room(ctx())!==t.room||snapshot(c.chat).key!==state.key)return;
+                if(t.carry?.length&&t.prior&&m.mes.startsWith(t.prior)&&!j.logs.some(l=>l.key===state.key&&l.at===state.at)){
+                    for(const r of t.carry)editJournal(j,state,r);
+                    const ids=new Set(t.carry.map(r=>r.id));
+                    state.records=[...t.carry,...state.records.filter(r=>!ids.has(r.id))];
+                }
+                resultLog(j,state,t,info,text);
+            });
+        }finally{
+            // Display the check even if metadata storage failed, but never
+            // attach an older receipt to a later view of the same room.
+            const now=ctx();
+            if((active===t||late===t)&&!t.cancelled&&now.chatMetadata===t.meta&&room(now)===t.room&&
+                snapshot(now.chat).key===state.key)onResult(info,state.key,t.guard.held?undefined:t.writer?.review,t.guard);
+        }
     }
     function bind(on){
+        const listening=t=>current(t)&&t.ready&&!t.sealed&&!t.received&&!t.analyzing;
         on('WORLDINFO_ENTRIES_LOADED',loaded=>{
-            if(!current(active)||!active.ready||active.sealed||active.didActivate||!active.settings.explore)return;
-            active.loaded=loaded;
-            apply(active);
+            const t=active;
+            if(!listening(t)||t.didActivate)return;
+            if(t.settings.explore)t.loaded=loaded;
+            if(t.waiting){
+                // No entries means ST returns without emitting a scan event.
+                if(!['chatLore','characterLore','personaLore','globalLore'].some(k=>loaded?.[k]?.length))
+                    return analyzeTurn(t);
+            }else if(t.settings.explore)apply(t);
+        });
+        on('WORLDINFO_SCAN_DONE',data=>{
+            const t=active;
+            if(!listening(t)||t.didActivate)return;
+            if(data?.budget?.overflowed)t.overflow=t.guard.overflow=true;
+            // Recursive passes are not final. ST emits ACTIVATED separately
+            // only for nonempty results. Never run a second scan ourselves.
+            if(t.waiting&&data?.state?.next===0&&!data.activated?.entries?.size)return analyzeTurn(t);
         });
         on('WORLD_INFO_ACTIVATED',entries=>{
-            if(!current(active)||!active.ready||active.sealed||!Array.isArray(entries))return;
-            active.didActivate=true;
-            active.activated=entries;
-            apply(active);
+            const t=active;
+            if(!listening(t)||!Array.isArray(entries))return;
+            t.didActivate=true;
+            t.activated=entries;
+            if(t.waiting)return analyzeTurn(t);
+            apply(t);
         });
         on('CHAT_COMPLETION_PROMPT_READY',data=>{
             if(!active?.view||!Array.isArray(data?.chat))return;
