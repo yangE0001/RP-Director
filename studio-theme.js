@@ -542,7 +542,74 @@ dialog:not([open]),[hidden]{display:none!important}
 
  #desk .paper h2{font-size:23px}
 
-}`;
+}
+/* Quick controls share the warm film stock and typography of the full desk. */
+#desk.compact{width:min(440px,96vw);max-height:94dvh}
+#desk.compact header{padding:9px 14px;position:sticky;top:0;z-index:3}
+#desk.compact main{padding:12px}
+#desk.compact #shell .card{padding:15px}
+#desk .quick{gap:12px}
+#desk .quickTop{overflow:hidden;position:relative;padding-top:26px!important}
+#desk .quickTop:before{content:"";position:absolute;inset:0 0 auto;height:9px;background:repeating-linear-gradient(122deg,#796542 0 24px,#ffedbd 25px 48px)}
+#desk .quickTop h2{font-size:18px;letter-spacing:-.4px}
+#desk .takeActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:11px 0 6px}
+#desk .take{min-width:0;display:grid;justify-content:stretch;text-align:left;padding:11px 12px 10px;gap:6px;border-radius:11px;color:#564a37;border:1px solid #ddcfb1;background:#f9f0de}
+#desk .take span,#desk .take b{display:flex;align-items:center;gap:6px}
+#desk .take span{font-size:12px;font-weight:600}
+#desk .take svg{height:16px;width:16px}
+#desk .take b{font-size:16px;letter-spacing:-.5px;justify-content:space-between}
+#desk .take b:after{content:"";height:18px;flex:0 0 32px;background:radial-gradient(circle at 9px center,#fffaf0 0 6px,transparent 6.6px),#b5a887;border-radius:20px}
+#desk #wrap .take.live{background:#ffdd77;color:#392d13;border-color:#dfb342}
+#desk #wrap .take.live:hover{background:#ffda68}
+#desk .take.live b:after{background:radial-gradient(circle at 23px center,#fff9dc 0 6px,transparent 6.6px),#71531a}
+#desk .miniStatus{font-size:12px;color:#65583c;margin:8px 0}
+#desk .apply{width:100%;margin-bottom:6px}
+#desk .takeTools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+#desk .takeTools button{padding:7px 2px;min-height:40px}
+#desk .miniBrief{font-size:13px;line-height:1.65;border-left:3px solid #d6a22f;padding-left:10px;margin:12px 0}
+#desk .miniBrief small{display:block;margin-top:4px}
+#desk .quickFields .field{padding:6px 0;min-height:48px;font-size:13px}
+#desk .quickFields .field select{padding:6px 9px;min-height:39px}
+#desk .quickFields small{display:block;margin-top:9px}
+#desk .route,#modal .route{font-size:13px;font-weight:650;color:#795713;padding:6px 5px;gap:3px;min-height:40px}
+#desk .route svg{color:inherit;width:14px}
+#modal .defaults{border:1px solid var(--line);border-radius:12px;background:#fffbf3;padding:14px;margin:14px 0}
+#modal .defaults label{display:flex;align-items:center;gap:5px;padding:8px 0;margin-bottom:6px}
+#modal input[type=checkbox]{width:20px;height:20px;accent-color:#956312}
+#modal .defaults p{margin-top:5px;font-size:13px}
+#modal select{max-width:100%}
+#modal .verdict{font-weight:650;line-height:1.7;padding:12px 14px;background:#ffefbf;border-radius:0 10px 10px 0;border-left:3px solid #d6a22f;color:#463415}
+#modal .execution{font-size:13px;color:var(--mut);margin:9px 0 17px}
+#modal .delivery{font-size:13px;margin:11px 0}
+#modal .reasons,.counts{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
+#modal .counts{justify-content:space-between;border-block:1px solid var(--line);padding:10px 0;font-size:12px;color:#65583c;font-variant-numeric:tabular-nums}
+#modal .hints,#desk .hints{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:#fff9e9}
+.hints summary{cursor:pointer;min-height:44px;padding:11px 0;font-size:13px;font-weight:650;color:#78500b}
+.hints[open]{padding-bottom:10px!important}
+.hints .between{padding:5px 0;font-size:13px}
+.hints h3{font-size:12px;letter-spacing:.2px;margin:9px 0 4px;color:#83601b}
+.hints small{display:block;margin-top:8px}
+.measure .signal{grid-template-columns:82px minmax(20px,1fr) 38px;gap:8px}
+.measure .diff{grid-template-columns:82px minmax(20px,1fr) 38px 42px}
+.measure .signal time,.measure .signal small{letter-spacing:0;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+#modal .large{height:clamp(135px,29dvh,270px);line-height:1.6;font-size:14px}
+@media(max-width:390px){
+ #modal{padding:16px}
+ #desk.compact #shell .card{padding:12px}
+ #desk.compact header{padding:7px 10px}
+ #desk.compact .brand{gap:5px}
+ #desk.compact .take{padding:9px 8px}
+ #desk .take b{font-size:14px}
+ .measure .signal{gap:5px;font-size:12px}
+ #modal .defaults .row{gap:5px}
+ #modal .defaults button{padding-inline:7px}
+}
+@media(max-width:335px){
+ #desk.compact #shell .brand{font-size:13px}
+ #desk.compact #shell header .row{gap:0}
+ #desk .take b:after{display:none}
+}
+`;
 const paths=[
 'M3 6L20 2l1 4L4 10z M4 10h17v11H4z M7 5l4 3m3-4 4 3 M4 14h17 M9 10l-3 4m10-4-3 4',
 'M16 20v-2a6 5 0 0 0-12 0v2m6-16a3.5 3.5 0 1 0 .01 7A3.5 3.5 0 0 0 10 4m6 1q6 3 0 6m2 3q4 1 3 6',

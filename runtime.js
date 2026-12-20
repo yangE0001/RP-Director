@@ -1,3 +1,5 @@
+import {voiceFor} from './voice.js';
+import {annotate} from './diagnostics.js';
 import {read,snapshot,memoryFor,resultLog,editJournal} from './ledger.js';
 import {studioSettings} from './studio-settings.js';
 import {visible,prose} from './prose.js';
@@ -56,7 +58,8 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
                     rows:t.rows,explore:t.settings.explore===true});
             }catch{lore={notes:['로어북 분석 오류 · 추가 참조 생략']};}
         }
-        const draft=compose({...t,actor:t.speaker,lore});
+        const args={...t,actor:t.speaker,lore};
+        const draft=annotate(compose(args),args,allowPlan(args));
         const protectedTurn=Boolean(t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
         t.sensitive=protectedTurn;
         ctx().setExtensionPrompt(ID,draft.prompt,t.location.position,t.location.depth,false);
@@ -84,6 +87,8 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         try{
             let state;
             try{state=read(c,history);}catch{store?.report('기록을 읽지 못해 이번에는 대화만 분석해.');}
+            t.study=voiceFor(history,speaker,info,state);
+            t.previousScores=state?.logs.find(l=>l.actor===speaker)?.scores;
             const input={actor:speaker,user:c.name1,rows:t.rows,settings};
             const {records=[],cueId:hasCue}=state?memoryFor(state,input):{};
             if(type==='continue'&&state)t.carry=state.records.filter(r=>r.at===state.at);
@@ -93,18 +98,19 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             if(prev?.goal && prev.actor===speaker && history.slice(prev.at).every(m=>m.is_user||!visible(m))){
                 input.previousGoal=prev.goal;t.reviewKey=prev.key;
             }
-            const result=await analyze({...input,study:info,type,records,hasCue},settings,t.controller,t.profile);
+            const result=await analyze({...input,study:t.study,type,records,hasCue},settings,t.controller,t.profile);
             if(!current(t))return;
             Object.assign(t,result);
             t.duration=Date.now()-start;
             if(state){
                 const allow=allowPlan({...t,actor:speaker});
-                const {memory,cueId}=memoryFor(state,{...input,allow});
+                const {memory,cueId,refs}=memoryFor(state,{...input,allow,updates:t.writer?.updates});
+                t.refs=refs;
                 t.memory=memory;t.cueId=cueId;
                 if(cueId){
                     t.plan='';
                     if(t.writer?.updates?.some(u=>u.id===cueId)){
-                        t.memory=memoryFor(state,{...input,allow:false}).memory;t.cueId=undefined;
+                        t.memory=memoryFor(state,{...input,allow:false,updates:t.writer?.updates}).memory;t.cueId=undefined;
                     }
                 }
                 
@@ -144,7 +150,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         const text=prose(m.mes);
         if(!text||/^(?:\.{1,3}|…)$/.test(text))return;
         t.received=true;
-        const state=read(c),info=study(c.chat,t.speaker);
+        const state=read(c),info=voiceFor(c.chat,t.speaker,study(c.chat,t.speaker),state);
         await store.write(c,j=>{
             if(t.cancelled||room(ctx())!==t.room||snapshot(c.chat).key!==state.key)return;
             if(t.carry?.length&&t.prior&&m.mes.startsWith(t.prior)&&!j.logs.some(l=>l.key===state.key&&l.at===state.at)){
@@ -154,7 +160,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             }
             resultLog(j,state,t,info,text);
         });
-        if(room(ctx())===t.room&&!t.cancelled)onResult(info);
+        if(room(ctx())===t.room&&!t.cancelled)onResult(info,state.key,t.writer?.review);
     }
     function bind(on){
         on('WORLDINFO_ENTRIES_LOADED',loaded=>{

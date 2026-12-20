@@ -1,8 +1,11 @@
+import {forNewChat,savePreset,renamePreset} from './preferences.js';
+import {voiceFor} from './voice.js';
+import {annotate} from './diagnostics.js';
 import { mountStudio } from './studio.js';
 import { createStore,read,memoryFor } from './ledger.js';
-import { studioSettings,usesWriter } from './studio-settings.js';
+import { studioSettings,usesWriter,controls } from './studio-settings.js';
 import { writerRequest,parseWriter } from './writer.js';
-import { study,scene,compose,allowPlan } from './director.js';
+import { study,scene,compose,allowPlan,planBlockReason } from './director.js';
 import { cleanKey, saveKey, readKey, clearKey } from './keys.js';
 import { compare, sample } from './compare.js';
 import { describeScores } from './director.js';
@@ -16,7 +19,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · β3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β1</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <button id="rpd-open" type="button" class="menu_button">🎬 제작 데스크 열기</button>
 <small>활성화하면 턴별 판독을 이 채팅의 메타데이터에 보관해. 자동 서사 기록은 감독 설정에서 작가 모드를 켜면 사용할 수 있어.</small>
@@ -193,18 +196,24 @@ function changeChat(){
     status.textContent=debug.textContent=el('#rpd-save').textContent='';
     refresh();
 }
-async function setOption(k,value){
+function setOption(k,value){return setOptions({[k]:value});}
+async function setOptions(patch){
     const c=ctx(), before=c.chatMetadata?.[ID];
     if(!c.getCurrentChatId()||!c.chatMetadata||saving||store.busy()||runtime.busy()||manualJob||trial||testing||helperBusy){
         refresh();return false;
     }
-    const next={...options(),[k]:value};
+    const normalized=studioSettings(patch);
+    if(Object.keys(patch).some(k=>!Object.hasOwn(controls,k)||normalized[k]!==patch[k]))return false;
+    const next={...options(),...patch};
+    const existed=Object.hasOwn(c.chatMetadata,ID);
     saving=true;
     c.chatMetadata[ID]=next;
     changeChat();
-    try { await c.saveMetadata();return true; }
+    try { await c.saveMetadata();return ctx().chatMetadata===c.chatMetadata; }
     catch {
-        if(c.chatMetadata[ID]===next) c.chatMetadata[ID]=before;
+        if(c.chatMetadata[ID]===next){
+            if(existed)c.chatMetadata[ID]=before;else delete c.chatMetadata[ID];
+        }
         if(ctx().chatMetadata===c.chatMetadata) el('#rpd-save').textContent='저장 실패. 설정을 확인해줘.';
         return false;
     } finally {saving=false;refresh();studio?.refresh();}
@@ -316,30 +325,46 @@ async function helper(rows,example,profile,scores,writerSettings) {
 // Tests fail explicitly. Normal RP can always continue without a provider.
 async function analyze(data,settings,controller,profile,strict=false) {
     let scores,plan,writer;
-    const notes=[];
+    const notes=[],calls=[];
     const useJev=['jev','server'].includes(settings.mode);
     if(useJev && data.rows.length){
         try{
             scores=await evaluate(data.rows,settings.mode,controller);
+            calls.push('Jev 판독 완료');
             notes.push('Jev · '+describeScores(scores));
             if(Object.keys(scores).length<6)notes.push(Object.keys(scores).length===2?'구형 응답 · 서버 플러그인 갱신 권장':'일부 점수만 반영');
-        }catch(e){if(strict)throw e;notes.push('Jev · '+errorText(e));}
+        }catch(e){if(strict)throw e;calls.push('Jev · '+errorText(e));notes.push('Jev · '+errorText(e));}
     }
     if(!controller.signal.aborted && (settings.mode==='helper'||(useJev&&settings.combine===true))){
         try{
-            const eligible=strict||allowPlan({...data,settings,profile,scores});
+            const block=strict?'':planBlockReason({...data,settings,profile,scores});
             if(!strict && usesWriter(settings) && data.rows.length){
                 writer=await helper(data.rows,data,profile,scores,settings);
-                if(eligible)plan=writer.plan;
-                notes.push('작가 · 기록 판독'+(eligible?'':' · 행동 보류'));
-            }else if(eligible && !data.hasCue){
+                if(!block)plan=writer.plan;
+                const decision=block?' · 행동 보류 ('+block+')':'';
+                calls.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 판독 완료')+decision);
+                notes.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 · 기록 판독')+decision);
+            }else if(!block && !data.hasCue && data.rows.length){
                 plan=await helper(data.rows,data,profile,scores);
+                calls.push('기존 AI 제안 수신');
                 notes.push('기존 AI · 행동 제안 수신');
-            }else notes.push('보조 호출 생략 · 현재 장면 우선');
-        }catch(e){if(strict)throw e;notes.push('기존 AI · '+errorText(e));}
+            }else{
+                // Keep the existence and type of private cues out of diagnostics.
+                const why=block||(!data.rows.length?'분석할 본문 없음':'현재 장면 지시 우선');
+                calls.push('보조 호출 생략 · '+why);
+                notes.push('보조 호출 생략 · '+why);
+            }
+        }catch(e){
+            if(strict)throw e;
+            const message=(!strict&&usesWriter(settings)?'작가':'기존 AI')+' · '+errorText(e);
+            calls.push(message);notes.push(message);
+        }
+    }else if(!strict&&settings.writer){
+        calls.push('작가 대기 · '+(useJev?'기존 AI 결합 필요':'기존 AI 연결 필요'));
     }
-    if(!scores&&!plan&&!writer)notes.push('기본 모드');
-    return {scores,plan,writer,note:notes.join(' / ')};
+    if(!strict&&!settings.writer&&useJev)calls.push('작가 꺼짐');
+    if(!scores&&!plan&&!writer){notes.push('기본 모드');if(calls.length)calls.push('기본 모드');}
+    return {scores,plan,writer,calls:calls.join(' / ')||'추가 호출 없음',note:notes.join(' / ')};
 }
 function render(view){
     const mask=view.sensitive&&studioSettings(options()).spoilers!=='off';
@@ -348,9 +373,9 @@ function render(view){
     resetCopy(view.prompt);
     studio?.refresh();
     if(view.profile)el('#rpd-preset').textContent=describeProfile(view.profile);
-    status.textContent=view.note;
+    status.textContent=view.calls||view.note;
     debug.textContent=[
-        view.note,
+        view.note,view.brief,
         view.notes?.join(' · '),
         view.lore?.notes?.join(' · '),
         view.lore?.sources?.length?'참조 · '+view.lore.sources.join(', '):'추가 설정 없음',
@@ -363,7 +388,10 @@ const store=createStore(ctx,report);
 const runtime=createRuntime({ctx,analyze,render,store,
     clearTrial(){clearTrial();manualJob?.abort();latest=null;resetCopy();debug.textContent='';},
     consumeSkip(){if(skipRoom!==room())return false;skipRoom=null;return true;},
-    onResult(info){if(latest?.room===room())latest.result=info.progress;studio?.refresh();}
+    onResult(info,key,review){
+        if(latest?.room===room())Object.assign(latest,{result:info.progress,key,review});
+        studio?.refresh();
+    }
 });
 const busy=()=>saving||runtime.busy()||!!trial||!!testing||helperBusy||store.busy()||!!manualJob;
 async function preview(){
@@ -371,27 +399,37 @@ async function preview(){
     const c=ctx(),id=room(),rows=scene(c.chat);
     const actor=(c.groupId!=null&&!c.characterId&&c.characterId!==0)?rows.findLast(r=>r.role==='character')?.name:c.name2;
     if(!actor)throw Error('화자가 정해진 뒤 다시 시도해줘.');
-    const info=study(c.chat,actor);
+    const state=read(c),info=voiceFor(c.chat,actor,study(c.chat,actor),state);
     if(!rows.length||info.oocOnly)throw Error('분석할 RP 본문이 필요해.');
     const settings=studioSettings(options()),profile=profileFor(c,'normal'),type='normal';
     const input={actor,user:c.name1,rows,settings,study:info,type};
     if(c.groupId!=null&&c.characterId==null)input.personality='';
-    const state=read(c),job=manualJob=new AbortController(),start=Date.now();
+    const job=manualJob=new AbortController(),start=Date.now();
     try{
         const {records,cueId:hasCue}=memoryFor(state,input);
         const result=await analyze({...input,records,hasCue},settings,job,profile);
         if(job.signal.aborted||id!==room()||c.characterId!==ctx().characterId)return;
         const args={...input,...result,profile};
-        const {memory,cueId}=memoryFor(state,{...input,allow:allowPlan(args)});
-        if(cueId)args.plan='';
-        render({...compose({...args,memory}),actor,profile,study:info,note:result.note,scores:result.scores,
+        const allow=allowPlan(args);
+        let {memory,cueId,refs}=memoryFor(state,{...input,allow,updates:result.writer?.updates});
+        if(cueId){
+            args.plan='';
+            if(result.writer?.updates?.some(u=>u.id===cueId))memory=memoryFor(state,{...input,allow:false,updates:result.writer?.updates}).memory;
+        }
+        args.previousScores=state.logs.find(l=>l.actor===actor)?.scores;
+        const draft=annotate(compose({...args,memory}),{...args,refs},allow);
+        render({...draft,actor,profile,study:info,note:result.note,scores:result.scores,
             sensitive:!!cueId||!!result.writer,duration:Date.now()-start,location:'수동 미리보기',
             delivery:'주입·기록 저장 안 함',preview:true});
     }finally{if(job===manualJob)manualJob=null;}
 }
 function setupDesk(){
     if(!root.attachShadow||!document.body)return;
-    studio=mountStudio({ctx,store,busy,options:()=>studioSettings(options()),setOption,preview,
+    studio=mountStudio({ctx,store,busy,options:()=>studioSettings(options()),setOption,setOptions,preview,
+        savePreset:(scope,auto,clear=false)=>{
+            if(busy())throw Error('진행 중인 작업이 끝나면 다시 시도해줘.');
+            savePreset(ctx(),scope,clear?null:options(),auto);
+        },
         latest:()=>latest?.room===room()?latest:null,profile:()=>profileFor(ctx(),'normal'),
         skipped:()=>skipRoom===room(),skip(){skipRoom=skipRoom===room()?null:room();}});
     el('#rpd-open').onclick=()=>studio.open(false);
@@ -417,6 +455,16 @@ function install(){
     runtime.bind(on);
     try{setupDesk();}catch{el('#rpd-open').textContent='제작 데스크 로드 실패 · 새로고침';}
     on('CHAT_CHANGED',changeChat);
+    // ST fires these after CHAT_CHANGED. A first_message alone may be a reopened chat.
+    for(const key of ['CHAT_CREATED','GROUP_CHAT_CREATED'])on(key,async()=>{
+        const c=ctx();
+        try{
+            const next=forNewChat(c,ID);
+            if(next&&!await setOptions(next)&&ctx().chatMetadata===c.chatMetadata)
+                report('새 채팅 기본값 적용 실패 · 미니 감독에서 적용해줘.');
+        }catch{if(ctx().chatMetadata===c.chatMetadata)report('기본값을 확인해줘.');}
+    });
+    on('CHARACTER_RENAMED',(oldName,newName)=>renamePreset(ctx(),oldName,newName));
     for(const k of ['PRESET_CHANGED','OAI_PRESET_CHANGED_AFTER']){
         on(k,()=>{clearTrial();forgetView();showProfile();});
     }

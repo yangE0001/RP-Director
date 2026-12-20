@@ -1,0 +1,110 @@
+import {I} from './studio-theme.js';
+import {e,btn,card,head,row,two,empty,tag,setting,stripScores,line} from './studio-elements.js';
+import {preferences,costLabel,isJev} from './preferences.js';
+import {controls,usesWriter} from './studio-settings.js';
+import {metrics} from './diagnostics.js';
+import {isVoicePin} from './voice.js';
+
+function presetDescription(s){
+    return [controls.mode[1][s.mode],usesWriter(s)&&'작가',s.enabled?'자동 켜기':'수동 켜기'].filter(Boolean).join(' · ');
+}
+function shortcutButton(title,icon,action,on,caption){
+    return '<button type="button" class="take '+(on?'live':'')+'" data-act="'+action+'" aria-pressed="'+on+'">'+
+        '<span>'+I(icon)+e(title)+'</span><b>'+e(caption)+'</b></button>';
+}
+export function miniPanel(c,d,s,v,skipped){
+    const p=preferences(c),writer=usesWriter(s)&&s.enabled;
+    const last=v||d.logs[0];
+    const caption=writer?'사용 중':s.writer?(usesWriter(s)?'감독 대기':'연결 필요'):'꺼짐';
+    const message=last?.brief||last?.summary||last?.notes?.join(' · ')||'첫 턴을 생성하면 이곳에 연출 요약이 표시돼.';
+    const controlsHtml=['mode',...(isJev(s)?['combine']:[]),'intensity','freedom','spoilers'].map(k=>setting(s,k)).join('');
+    return '<div class="stack quick">'+
+        card(two('<h2>미니 감독</h2>','<span class="cap">SC. '+String(d.turns).padStart(3,'0')+'</span>')+
+        '<div class="takeActions">'+shortcutButton('이 채팅 감독',0,'set:enabled',s.enabled,s.enabled?'켜짐':'꺼짐')+
+        shortcutButton('작가 모드',5,'writer',writer,caption)+'</div>'+
+        '<div class="miniStatus">'+e(controls.mode[1][s.mode])+' · '+(s.enabled?'':'켜면 ')+e(costLabel(s))+'</div>'+
+        (!s.enabled&&p.selected?btn(e(p.scope)+' 기본값으로 켜기 '+I(20),'activate','primary apply'):'')+
+        (s.writer&&!usesWriter(s)?btn('작가 설정 끄기','set:writer','route'):'')+
+        (s.enabled&&last?'<div class="miniBrief">'+e(message)+'<small>'+e(stripScores(last))+'</small></div>':'')+
+        '<div class="takeTools">'+btn(skipped?'생략 취소':'한 턴 생략','skip','btn')+btn('재분석','preview','btn')+
+        btn(v?'현재 분석':'로그',v?'latest':'tab:7','btn')+'</div>','quickTop')+
+        card(two('<h3>빠른 설정</h3>',btn('기본값 관리'+I(8),'defaults','route'))+controlsHtml+
+        '<small>Jev와 기존 AI는 최근 대화를 전송해. 작가 모드는 카드와 기록 일부도 전송하고 추가 요금이 들 수 있어.</small>','quickFields')+
+        '</div>';
+}
+export function defaultPanel(c,s){
+    const p=preferences(c);
+    return card(head(6,'채팅 기본값')+
+        '<div class="quote">'+(p.selected?e(p.scope+' · '+presetDescription(p.selected)):'저장한 기본값 없음')+'</div>'+
+        empty('새 채팅은 캐릭터 설정을 우선해. 기존 채팅의 설정과 서사 기록은 그대로 남아.')+
+        row(btn('기본값 관리','defaults','btn')+(p.selected?btn('이 채팅에 적용','apply','primary'):''))+
+        '<small>현재 설정 기준 · '+e(costLabel(s))+'</small>');
+}
+export function defaultDialog(c,s){
+    const p=preferences(c);
+    if(!p.available)return empty('이 환경에서는 실리태번 기본값 저장 기능을 사용할 수 없어.');
+    const section=(scope,title,entry)=>'<section class="defaults">'+
+        two('<b>'+e(title)+'</b>',entry?tag(entry.enabled?'자동 켜기':'수동 켜기',entry.enabled):tag('미지정'))+
+        (entry?'<p>'+e(presetDescription(entry))+'</p>':'')+
+        '<label><input type="checkbox" id="auto-'+scope+'" '+(entry?.enabled?'checked':'')+'> 새 채팅에서 감독 자동 켜기</label>'+
+        row(btn('현재 설정 저장','saveDefault:'+scope,'primary')+
+            (entry?btn('불러오기','apply:'+scope,'btn')+btn('해제','forget:'+scope,'route'):''))+'</section>';
+    return '<p>지금 설정을 새 채팅에 복사해. 캐릭터별 설정을 우선하고, 그룹은 공통 설정만 써. API 키와 기록은 복사하지 않아.</p>'+
+        '<p class="note">'+e(controls.mode[1][s.mode])+(usesWriter(s)?' · 작가 사용':'')+' · '+e(costLabel(s))+
+        '<br>자동으로 켜면 새 채팅의 첫 생성부터 선택한 모델에 대화가 전송되고 비용이 들 수 있어.</p>'+
+        (p.key?section('character',c.name2+' 전용',p.character):'')+section('global','전체 공통',p.global)+
+        '<small>체크 상태를 바꾼 후 현재 설정 저장을 눌러줘. 불러오기는 현재 채팅의 켜짐 상태를 유지해.</small>';
+}
+
+const signalNames={stalled:'서사 정체',decision:'선택 대기',emotional:'감정선',repetition:'반복',descriptive:'과잉 묘사',hook:'반응 여지 부족'};
+const scoreOk=x=>Number.isFinite(x)&&x>=0&&x<=1;
+export function bars(scores,previous){
+    if(!scores||!Object.values(scores).some(scoreOk))return empty('Jev 점수가 없어. 기본 및 기존 AI 모드에서는 장면 요약을 확인해줘.');
+    const delta=previous&&Object.values(previous).some(scoreOk);
+    return '<div class="measure">'+Object.entries(signalNames).map(([k,label])=>{
+        const n=scores[k],ok=scoreOk(n),old=previous?.[k];
+        const gap=ok&&scoreOk(old)?Math.round((n-old)*100):null;
+        const change=gap===null?'–':gap===0?'±0.00':(gap>0?'+':'−')+(Math.abs(gap)/100).toFixed(2);
+        return '<div class="signal '+(delta?'diff':'')+'"><span>'+label+'</span>'+
+            '<div class="bar"><b style="width:'+(ok?n*100:0)+'%;opacity:'+(n>=.6?1:.72)+'"></b></div>'+
+            '<time>'+(ok?n.toFixed(2):'–')+'</time>'+(delta?'<small>'+change+'</small>':'')+'</div>';
+    }).join('')+(delta?'<small>오른쪽은 같은 화자의 직전 판독 대비 변화야.</small>':'')+'</div>';
+}
+function observationRows(extra={}){
+    const items=Object.entries(metrics).filter(([k])=>scoreOk(extra[k]));
+    if(!items.length)return '';
+    const group=(label,entries)=>!entries.length?'':'<h3>'+label+'</h3>'+entries.map(([key,name])=>{
+        const value=extra[key];
+        const caption=key==='opportunity'?(value?'가능':'보류'):value.toFixed(2);
+        return two('<span>'+e(name)+'</span>','<time>'+caption+'</time>');
+    }).join('');
+    const fromWriter=([k])=>['initiative','rapport','conflict'].includes(k);
+    return '<details class="hints"><summary>추가 판독 · '+items.length+'개</summary>'+
+        group('대화에서 계산',items.filter(x=>!fromWriter(x)))+group('작가 AI 추정',items.filter(fromWriter))+
+        '<small>이전 발화 기준 추정치야. 표현 변화는 단어 차이, 행동 다양성은 동작 표현 차이야. 감정 변화는 Jev 감정 점수 차이의 절댓값이야.</small></details>';
+}
+export function logDetail(v,previous){
+    const what=v.summary||v.notes?.join(' · ')||'';
+    const stats=[Number.isFinite(v.duration)&&v.duration+' ms',Number.isFinite(v.chars)?v.chars+'자':v.prompt&&v.prompt.length+'자',
+        v.tokens>0&&'약 '+v.tokens+' 토큰',Number.isFinite(v.refs)&&'공개 참조 '+v.refs+'건'].filter(Boolean);
+    const details=[v.location,v.delivery,v.result&&'출력 관찰 · '+v.result,v.review].filter(Boolean).map(e);
+    return '<div class="logPanel">'+(v.brief?'<p class="verdict">'+e(v.brief)+'</p>':'')+
+        '<p class="execution">'+e(stripScores(v))+'</p>'+bars(v.scores,previous||v.previousScores)+
+        (what?'<div class="reasons">'+what.split(' · ').map(t=>tag(t)).join('')+'</div>':'')+
+        '<p class="delivery">'+details.join('<br>')+'</p>'+observationRows(v.extra)+
+        '<div class="counts">'+stats.map(x=>'<span>'+e(x)+'</span>').join('')+'</div>'+
+        (v.prompt?'<textarea class="large" readonly id="previewText" aria-label="이번 주입문">'+e(v.prompt)+'</textarea>'+btn('주입문 복사','copy','btn'):
+        empty('이전 턴이나 보호 중인 주입문 원문은 여기에서 표시하지 않아.'))+'</div>';
+}
+export function voicePanel(d,s,profile){
+    const pins=d.records.filter(r=>isVoicePin(r)&&r.status==='open'&&r.locked);
+    const samples=d.scenes.slice(-8).reverse();
+    return card(head(5,'화자 문체')+row(tag(d.actor||'화자 미정',true)+tag(d.info.voiceSource))+setting(s,'styleMode')+
+        '<div class="quote">'+e(d.info.styleLabel)+'</div>'+
+        empty('최근 같은 화자 본문 '+d.info.samples+'개 · 상태창과 OOC 제외')+
+        '<hr class="sep"><h3>프리셋 판독</h3>'+empty(profile.notes.join(' · ')),'sheet')+
+        card(head(4,'고정한 문체')+empty('답변 원문은 복사하지 않고 분석한 특징만 기억해. 해제하면 자동 기억으로 돌아가.')+
+            pins.map(r=>line(r.actor,r.text,'unpin:'+d.records.indexOf(r),I(4),tag('해제'))).join('')+
+            '<details class="hints"><summary>최근 답변에서 표본 선택</summary>'+
+            (samples.map(m=>line('#'+(m.index+1)+' · '+m.who,m.title,'scene:'+m.index)).join('')||empty('먼저 인물의 답변을 생성해줘.'))+'</details>');
+}

@@ -22,6 +22,11 @@ function meaning(input, rules, unknown){
         initiative:denied.test(input)?'forbid':positive.test(input)?'support':rules.initiative?'unclear':'none',
         pace:paced?'explicit':rules.pace?'relationship':'none',
         detail:rules.detail?'explicit':'none',
+        register:/존댓말|반말|경어|높임말|하[게오]체|\b(?:polite|casual|formal|informal) (?:dialogue|speech|tone|language)\b/iu.test(input),
+        quotes:/따옴표|인용부호|대사\s*부호|\b(?:quotes?|quotation marks?)\b/iu.test(input),
+        statusFormat:/상태창|<status|\bstatus (?:window|bar|panel)\b/iu.test(input)
+            &&!/(?:no|never|disable|do not|omit)[^.!?\n]{0,30}\bstatus\b|상태창[^.!?\n]{0,18}(?:금지|생략|제거|제외|않|말|마)/iu.test(input),
+        noQuestions:/(?:\b(?:do not|don't|never|avoid|no)\b[^.!?\n]{0,32}\b(?:ask|questions?)\b|질문[^.!?\n]{0,18}(?:금지|않|말|마))/iu.test(input),
         style:rules.pov||/\b(?:language|voice|prose|style|tense|narrat\w* person)\b|문체|시제|말투|언어|한국어|영어/iu.test(input)?'explicit':'none',
     };
 }

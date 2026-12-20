@@ -91,7 +91,7 @@ export function scene(chat){
 
 // Aggregate one vote per complete reply so one verbose outlier cannot dominate.
 const median=nums=>nums.sort((a,b)=>a-b)[Math.floor(nums.length/2)];
-function styleMetrics(text){
+export function styleMetrics(text){
     const quotes=[...text.matchAll(/[“"「『]([^”"」』\n]{1,1500})[”"」』]/gu)].map(x=>x[1]);
     const spoken=quotes.join(' ');
     const narration=text.replace(/[“"「『][^”"」』\n]{1,1500}[”"」』]/gu,' ');
@@ -107,7 +107,8 @@ function styleMetrics(text){
         pov:first>third?'first':third>first?'third':'',
         tense:past>present?'past':present>past?'present':'',
         dialogue:spoken.length/text.length,paras:text.split('\n').length,
-        length:median(rhythm)||0,formal:/[요죠까니다]([.!?…]|$)/u.test(spoken)&&/(?:요|죠|습니다|습니까)(?:[.!?…]|$)/u.test(spoken),
+        length:median(rhythm)||0,formal:/(?:요|죠|니다|[습합답입십됩갑옵립]니까)(?:[.!?…]|$)/u.test(spoken),
+        casual:/(?:잖아|거야|할래|됐어|었어|았어|이야|하자|갈까|마라|해라|했어|할게|있어|없어|겠어|는데|는구나)(?:[.!?…]|$)/u.test(spoken),
     };
 }
 export function profileStyle(samples){
