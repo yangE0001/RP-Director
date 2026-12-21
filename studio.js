@@ -14,7 +14,7 @@ const snippet=(text,n=80)=>text.length>n?text.slice(0,n)+'…':text;
 const pad=(n,size=2)=>String(n).padStart(size,'0');
 const str=t=>String(t||'').trim();
 const filmTitle=t=>snippet(t.replace(/\s+/g,' '),24);
-const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β2</small></div></div>';
+const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β3</small></div></div>';
 export function dashboardData(c){
     const chat=c.chat||[],people=new Map(),scenes=[];
     let turns=0;
@@ -55,9 +55,10 @@ function summary(d,s,v){
         '<div class="quote">'+e(note)+'</div>'+guardAlert((v||last)?.guard)+row(I(16)+'<small>유저 선택 보호 · 문체 유지 '+controls.styleMode[1][s.styleMode]+'</small>');
 }
 function controlsPage(s,c){
-    const block=(i,title,keys,tip='')=>card(head(i,title)+keys.map(k=>setting(s,k)).join('')+(tip?'<p class="note">'+e(tip)+'</p>':''));
+    const block=(i,title,keys,tip='')=>card(head(i,title)+keys.map(k=>setting(s,k)).join('')+(tip?'<p class="note">'+e(tip).replaceAll('\n','<br><br>')+'</p>':''));
     return '<div class="cols">'+block(0,'연결과 작가',['enabled','mode','combine','writer','explore'],
-        '기본은 로컬이야. Jev에 최근 대화와 이름을 보내. 기존 AI와 Jev는 요금이 들 수 있어. 작가 모드는 기록·노출용 단서와 가족관계·생사 지침도 기존 AI에 보내고, 기록은 채팅에 남겨. 미발동 탐색을 켜면 태그 없는 항목도 가족관계와 생사에 한해 살펴봐.')+
+        '기본 분석은 기기에서 해. Jev는 최근 대화와 이름을 받아. 작가 모드는 기록과 노출용 단서도 기존 AI에 보내고, 기록은 채팅에 남겨. 기존 AI와 Jev는 요금이 들 수 있어.\n'+
+        '미발동 탐색을 켜면 태그 없는 항목도 가족관계와 생사에 한해 대조해. 비공개 가족사에 명시된 화자 부모의 생사도 기기에서 확인해. 이때는 관련 장면에만 관계와 생사 지침을 본문과 기존 AI에 보내고, 가족사 원문은 따로 보내지 않아.')+
         defaultPanel(c,s)+
         block(6,'장면 연출',['genre','intensity','freedom','autonomy','pace','relationship','resolution'])+
         block(3,'연속성',['clues','mistakes','offstage','styleMode','detail','spoilers'])+
@@ -196,7 +197,7 @@ export function mountStudio(api){
         d=dashboardData(c);setClock(s.enabled&&!mini&&tab===0);
         desk.classList.toggle('compact',mini);
         shell.innerHTML=(mini?'':'<aside>'+brand+'<nav><span class="cap">WORKSPACE</span>'+[0,1,2,3,4].map(nav).join('')+
-            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β2</div></div></aside>')+
+            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β3</div></div></aside>')+
             '<section><header class="between">'+(mini?brand:'<div class="desk row">'+I(2)+e(snippet(str(c.getCurrentChatId()),30))+'</div><div class="mob">'+brand+'</div>')+
             row((mini?btn('감독실'+I(8),'tab:0','route'):btn(I(18),'mini','btn','미니 감독')+sw(s,'enabled'))+btn(I(9),'close','icon','닫기'))+
             '</header><main>'+(mini?'':'<div class="between" id="title"><h1>'+labels[tab]+'</h1>'+tag(controls.mode[1][s.mode],true)+'</div>')+
@@ -255,7 +256,7 @@ export function mountStudio(api){
         const enable=()=>applySettings(patch,'감독과 작가 모드를 켰어.');
         if(usesWriter(s))return enable();
         return ask('작가 모드 켜기',(isJev(s)?'Jev와 기존 AI를 결합해. ':'실리태번의 기존 AI를 사용해. ')+
-            '감독을 켜고 매 턴 최근 대화, 인물 설정과 기록 일부, 가족관계·생사 지침을 기존 AI에 보내. 본문 외에 '+costLabel({...s,...patch})+'까지 추가 요금이 들 수 있어.',enable);
+            '감독을 켜고 매 턴 최근 대화, 인물 설정과 기록 일부를 기존 AI에 보내. 관련 장면에서는 가족관계·생사 지침도 보내. 본문 외에 '+costLabel({...s,...patch})+'까지 추가 요금이 들 수 있어.',enable);
     }
     function defaultsAction(op,arg){
         if(op==='defaults')return pop('기본값 관리',defaultDialog(c,s));

@@ -29,7 +29,7 @@ export function miniPanel(c,d,s,v,skipped){
         '<div class="takeTools">'+btn(skipped?'생략 취소':'한 턴 생략','skip','btn')+btn('재분석','preview','btn')+
         btn(v?'현재 분석':'로그',v?'latest':'tab:7','btn')+'</div>','quickTop')+
         card(two('<h3>빠른 설정</h3>',btn('기본값 관리'+I(8),'defaults','route'))+controlsHtml+
-        '<small>Jev와 기존 AI에 최근 대화를 보내. 작가 모드는 카드와 기록 일부, 가족관계·생사 지침도 기존 AI에 보내며 추가 요금이 들 수 있어.</small>','quickFields')+
+        '<small>선택한 AI에 최근 대화를 보내면 요금이 들 수 있어. 작가 모드는 카드와 기록 일부도 보내. 가족관계·생사 지침은 장면에 맞춰 골라.</small>','quickFields')+
         '</div>';
 }
 export function defaultPanel(c,s){
@@ -72,6 +72,8 @@ export function bars(scores,previous){
 }
 // Only enum labels and aggregate counts belong in the continuity report.
 const count=n=>Number.isSafeInteger(n)&&n>0?n:0;
+// Older logs don't report how many facts entered the instructions.
+const recorded=n=>Number.isSafeInteger(n)&&n>=0;
 function guardLabel(g){
     if(g?.status==='conflict')return '설정 충돌 의심';
     if(g?.status==='review')return '설정 확인 필요';
@@ -93,10 +95,12 @@ function continuity(g){
     const delivery=g.delivery==='seen'?'조립된 프롬프트에서 보호 지침 확인':
         g.delivery==='missing'?'조립된 프롬프트에서 보호 지침을 찾지 못했어.':'보호 지침 조립 여부 미확인';
     const details=[
-        '로어북 검토 '+count(g.scanned)+'건',
-        '보호 근거 · 활성 로어북 '+count(g.active)+'건 · 미발동 '+count(g.loaded)+'건 · 카드 '+count(g.card)+'건',
-        '생사 명시 '+count(g.known)+'건'+(count(g.ambiguous)?' · 근거가 모호한 항목 '+count(g.ambiguous)+'건':''),
+        '로어북 검토 '+count(g.scanned)+'건'+(recorded(g.evidence)?' · 근거로 쓴 항목 '+g.evidence+'건':''),
+        '기기에서 대조한 설정 · 활성 로어북 '+count(g.active)+'건 · 미발동 '+count(g.loaded)+'건 · 카드 '+count(g.card)+'건',
+        '생사 명시 '+count(g.known)+'건'+(recorded(g.history)?' · 이 중 사건 서술에서 확인한 생사 '+g.history+'건':''),
+        count(g.ambiguous)&&'근거가 모호한 항목 '+count(g.ambiguous)+'건',
         g.overflow&&'로어북의 토큰 예산을 초과했어.',
+        recorded(g.used)&&(g.used?'보호 지침에 넣은 개별 설정 '+g.used+'건':'개별 설정 0건 · 일반 보호 지침만 작성했어.'),
         delivery,
         count(g.originalChecked)?'보호에 쓴 활성 항목 원문과 일치 '+count(g.originalFound)+' / '+count(g.originalChecked)+'건 · 변환·생략 시 일치하지 않을 수 있어.':
             '실리태번의 로어북 원문 전달 여부는 별도 확인이 필요해.',

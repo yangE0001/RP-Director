@@ -38,13 +38,20 @@ function ownRole(before,owners,user){
 // Quoted dialogue is still checked. Discard an attribution to a rumor, lie,
 // hypothetical, denial or question rather than treating it as narration.
 const uncertainPatterns=[
+    /\b(?:they say|some say|people say|reported(?:ly)?|denied|denies|was told|read that|talk that|in effigy|was staged|was faked|but (?:he |she )?survived)\b/u,
+    /[다라]는 (?:보도|오보|주장)|[다라]고 (?:들|주장|전해|보도|알려|한다|합니다|했다|했어|하던)/u,
     /\b(?:if|unless|suppose|imagine|imaginary|hypothetical|dream(?:ed|t)?|nightmare|wish(?:ed)?|fear(?:ed)?|thought|believ(?:e|ed)|assume[ds]?|rumou?rs?|heard|apparently|allegedly)\b/u,
     /\b(?:claim(?:ed|s)?|supposed(?:ly)?|lie[ds]?|lying|pretend(?:ed)?|faked?|falsely|mistaken|jok(?:e|ed|ing)|as though|almost|nearly|not|never|would|could|might|may have)\b|n't\b/u,
     /만약|혹시|가정하|상상|악몽|꿈(?:에서|속|을|에)|소문|풍문|거짓|속이려고|척했|착각|잘못 알|오해|장난|농담|가짜/u,
     /아니(?:었|다|야|라|지|에요|랍니다)|아닙니다|아닌|(?:죽|돌아가시|세상을 떠나|살아 있|살아 계시)지 않|[다셨었았는]면|더라면|[지신는을] 줄|[을실]까|을 뻔/u,
     /[다라]고 (?:믿|생각|들|하더|전해|속였|둘러댔)|다는 (?:말|얘기|이야기|소식|가정|전언)|[셨었]다고요|[셨었]나요|[셨었]습니까/u,
 ];
-const uncertain=text=>uncertainPatterns.some(re=>re.test(text));
+// Negation is part of this narrow mortality predicate. Retain all other
+// negatives and uncertainty markers in the surrounding sentence.
+const uncertain=text=>{
+    const frame=text.replace(/\bdid(?: not|n't) survive\b/gu,'perished');
+    return uncertainPatterns.some(re=>re.test(frame));
+};
 const denialAfter=/^[ "'”」』]*(?:(?:he|she|they|i) (?:lied|was lying|were lying|joked|was joking)\b|(?:그(?:녀)?는 )?(?:거짓말|거짓이었다|새빨간 거짓|농담이었다)|(?:라고|라는|며|하고) .{0,28}(?:거짓|속였|농담))/u;
 
 // Anchors are always adjacent to this person. Don't scan a whole sentence
@@ -52,6 +59,8 @@ const denialAfter=/^[ "'”」』]*(?:(?:he|she|they|i) (?:lied|was lying|were l
 const deathBeforeEN=/\b(?:late|dead|deceased|(?:the )?(?:death|funeral|grave|burial) of|burying|buried) (?:(?:my|his|her|our|the|[\p{L}-]+'s|dear|beloved) ){0,2}$/u;
 const deathBeforeKO=/(?:돌아가신|돌아가셨던|세상을 떠난|세상을 떠나신|작고하신|별세하신|죽은|고인이 된|죽었던|사망한|여읜) (?:(?:제|내|나의|저의|우리|저희|그의|그녀의|그|[\p{L}]+의|사랑하는) ){0,2}$/u;
 const deadEN=[
+    /^ (?:was|had been|has been) (?:publicly |summarily )?executed\b/u,
+    /^ did(?: not|n't) survive(?: childbirth| the (?:day|night|week|battle|ordeal|accident|attack|illness))?(?=[.!…,'"”]|$)/u,
     /^'s (?:untimely |sudden )?(?:death|funeral|grave|tomb|burial)\b/u,
     /^ (?:(?:had|has|already|just|recently|tragically|finally|suddenly|long since) ){0,3}(?:died|passed away|perished)\b/u,
     /^(?: (?:was|is|had been|has been)|'s) (?:already |long |now |pronounced )?(?:dead|deceased|killed)\b/u,
@@ -62,16 +71,31 @@ const deadKO=[
     /^(?:을|를) ?(?:여의었|여읜|여의고|여의셨)/u,
 ];
 // Allow a narrow set of modifiers so a second person can't become the subject.
-const modifiers=/^(?:께(?:서는?|선)|[이가은는도])? ?(?:(?:이미|벌써|오래전|오래전에|일찍|어릴 때|어릴 적|내가|제가|그가|[가-힣0-9]{1,4} 살 때|[0-9]+년 전|갑자기|병으로|그때|먼저) ){0,4}/u;
+const modifiers=/^(?:께(?:서는?|선)|[이가은는도])? ?(?:(?:이미|벌써|오래전|오래전에|일찍|어릴 때|어릴 적|내가|제가|그가|[가-힣0-9]{1,4} 살 때|[0-9]+년 전|갑자기|병으로|충격으로|그때|먼저) ){0,4}/u;
 const died=/^(?:돌아가셨|돌아가신 (?:뒤|후|지|다음|이후|날|분이)|돌아가시고|돌아가시자|세상을 떠(?:나셨|났|난|나고)|별세하셨|작고하셨|사망했|사망한|사망하셨|고인이 (?:됐|되셨|되었)|죽었|죽고|죽자|죽은 (?:뒤|후|지|것|게|날|이후))/u;
+const fatalKO=/^(?:(?:[가-힣]{1,12}에서 )?처형(?:되었|됐|되셨|(?:을 )?당했|(?:을 )?당하셨)|(?:(?:그날|그날 밤|그 밤|하루)을 넘기지|살아남지) 못(?:했|하셨))(?:다|습니다|어|어요|지|죠|네|음|소)(?=$|[.!…,'"” ])/u;
 const aliveEN=/^(?: (?:is|remains)|'s) (?:still |very much )?alive\b/u;
 const aliveKO=/^(?:께(?:서는?|선)|[이가은는도])? ?(?:(?:아직도?|지금도|여전히|분명히|지금|버젓이) ){0,3}(?:살아 ?(?:있(?:다|어|습|지|고)|계(?:시|셔|십|신|심|세))|생존해 ?있|건재하(?:시|셔|다))/u;
 const historic=/^.{0,50}(?:계셨|계시던|계시다면|계실|계시지 않|있었|있던|때|시절|when\b)/u;
-function claim(before,after){
+const elsewhere=/\b(?:memories|memory|flashback|back then|as a child|childhood|ghost|spirit|vision|afterlife|haunt(?:ing)?|recording|recorded|video|photograph|tape|dream|in (?:my|his|her|our) heart)\b|회상|기억 속|기억하는|추억|그때|그 당시|어릴 때|어린 시절|환영|유령|영혼|마음속|녹음|녹화|영상|꿈속/u;
+// Speech alone may be an anecdote. Require a present-tense subject and an
+// adjacent live-time cue, never a past quotation or recorded dialogue.
+function speakingNow(before,after){
+    const speech=after.match(/^ is (now |currently )?(?:talking|speaking) (?:to|with) (?:me|him|her|us|them|you)\b( (?:right )?now\b)?/u);
+    if(speech){
+        return !!(speech[1]||speech[2])||/\bright now,? (?:my|his|her|our) $/u.test(before);
+    }
+    const action=after.replace(/^(?:께(?:서는?|선)|[이가은는도])? ?/u,'');
+    return (/^(?:바로 )?지금 /u.test(action)||/지금 (?:제 |내 |그의 |그녀의 )?$/u.test(before))&&
+        /^(?:바로 )?(?:지금 )?(?:(?:내게|나에게|나와|그에게|그녀에게|그와|그녀와) )?(?:말을 걸|이야기하|얘기하|말하|말씀하|대화하)고 (?:계신다|계십니다|계셔|있다|있습니다|있어)(?=$|[.!…,'"” ])/u.test(action);
+}
+function claim(before,after,confirmedDead){
     if(deathBeforeEN.test(before)||deathBeforeKO.test(before))return 'death';
     if(deadEN.some(p=>p.test(after))&&!figurative.test(after))return 'death';
-    if(deadKO.some(p=>p.test(after))||died.test(after.replace(modifiers,'')))return 'death';
-    if((aliveEN.test(after)||aliveKO.test(after))&&!historic.test(after))return 'alive';
+    const predicate=after.replace(modifiers,'');
+    if(deadKO.some(p=>p.test(after))||died.test(predicate)||fatalKO.test(predicate))return 'death';
+    if(historic.test(after)||elsewhere.test(before+after))return '';
+    if(aliveEN.test(after)||aliveKO.test(after)||(confirmedDead&&speakingNow(before,after)))return 'alive';
     return '';
 }
 function deniedRole(after,fact){
@@ -91,10 +115,11 @@ export function checkCanon(text,facts,{actor,user}={}){
     }
     const input=clean(typeof text==='string'?text.slice(0,65536):'').replace(/[*_]/g,'');
     let result={status:known.length&&input?'clear':'unchecked',reason:''};
+    let precedingFrame=false,skipSpeech=false;
     function assess(before,after,links,role){
-        const reason=claim(before,after);
-        if(!reason)return;
         const statuses=new Set(links.map(f=>f.explicit===false?'unknown':f.status));
+        const reason=claim(before,after,!skipSpeech&&statuses.size===1&&statuses.has('dead'));
+        if(!reason)return;
         const implied=reason==='death'?'dead':'alive';
         if(statuses.size===1&&statuses.has(implied))return;
         if(statuses.size===1&&statuses.has(implied==='alive'?'dead':'alive')){
@@ -105,6 +130,10 @@ export function checkCanon(text,facts,{actor,user}={}){
     }
     for(const match of input.matchAll(/[^.!?。！？\n]+[.!?。！？]*/gu)){
         const s=match[0].trim();
+        // A single introductory sentence can set up the next line as a
+        // flashback. Use that only to suppress implied present speech.
+        skipSpeech=precedingFrame;
+        precedingFrame=elsewhere.test(s);
         if(!s||/[?？]/u.test(s)||denialAfter.test(input.slice(match.index+match[0].length,match.index+match[0].length+90)))continue;
         const uncertainClaim=uncertain(s);
         for(const [name,links] of byName){

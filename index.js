@@ -20,7 +20,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β2</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <button id="rpd-open" type="button" class="menu_button">🎬 제작 데스크 열기</button>
 <small>활성화하면 턴별 판독을 이 채팅의 메타데이터에 보관해. 자동 서사 기록은 감독 설정에서 작가 모드를 켜면 사용할 수 있어.</small>
@@ -45,7 +45,7 @@ root.innerHTML=`
 <label>전개 속도<select data-setting="pace"><option value="slow">느림</option><option value="normal">보통</option><option value="fast">빠름</option></select></label>
 <label>묘사 밀도<select data-setting="detail"><option value="brief">간결</option><option value="normal">표준</option><option value="full">풍부</option></select></label>
 <label>미발동 로어북 탐색<input type="checkbox" data-setting="explore"></label>
-<small id="rpd-explore-info">미발동 항목은 켜면 태그 없이도 화자의 가족관계와 생사를 대조해. 본문과 기존 AI에 이름을 뺀 관계·생사 제한을 보낼 수 있어. 일반 발췌는 [RP:public] 또는 [RP:actor=캐릭터명]이 필요해.</small>
+<small id="rpd-explore-info">켜면 미발동 항목도 태그 없이 가족관계와 생사를 대조해. 비공개 가족사에 명시된 부모 생사는 관련 장면에서만 이름과 사인을 빼고 본문과 기존 AI에 보낼 수 있어. 일반 발췌는 [RP:public] 또는 [RP:actor=캐릭터명]이 필요해.</small>
 <details><summary>프리셋 분석 · 자동</summary><small id="rpd-preset"></small></details>
 <small id="rpd-save" role="status"></small>
 <details><summary>이번 턴 분석과 주입 내용</summary>

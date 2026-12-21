@@ -1,5 +1,6 @@
 // Local continuity constraints. Only return a validated name, relationship and
 // life status. This path never distributes the original text as NPC knowledge.
+import {familyReader,nonliteralStatus} from './family-history.js';
 import {scope,eligible,unsafe,confidential} from './lore.js';
 
 const relations={
@@ -28,7 +29,7 @@ function aliases(name){
     const whole=fold(name),bare=whole.replace(title,''),first=bare.split(' ')[0];
     return [...new Set([whole,bare,...(/^[a-z]{3,}$/u.test(first)?[first]:[])])].filter(Boolean);
 }
-function names(actor,card){
+function names(actor,card,user){
     const list=new Set(aliases(actor));
     const add=name=>{if(cleanName(name))for(const word of aliases(name))list.add(word);};
     // Allow a single top-level card heading in another script, or a
@@ -45,6 +46,8 @@ function names(actor,card){
             if(list.has(fold(b)))add(a);
         }
     }
+    // A shared first name is not a reliable owner anchor.
+    if(cleanName(user))for(const word of aliases(user))list.delete(word);
     return [...list].sort((a,b)=>b.length-a.length).map(rx).join('|');
 }
 const uncertain=/\b(?:rumou?rs?|believes?|thinks?|claims?|supposedly|presumed|apparently|if|would|might|may be|possibly|perhaps|not|never|pretends?|allegedly|alleged|fake|false|denies|adoptive|foster|step|former)\b|[?？]|추측|추정|아니|소문|거짓|가짜|일지도|모른|믿고|아닌|오해|알려졌/iu;
@@ -52,7 +55,7 @@ const alive=String.raw`alive|living|생존(?:\s*중)?|살아\s*계(?:신다|시�
 const dead=String.raw`dead|deceased|died|passed away|사망(?:했다|함)?|작고(?:했다|함)?|별세(?:했다|함)?|돌아가셨(?:다|음)`;
 const statusRE=re('^(?:[\\s,:(\\[—–-]*(?:(?:life )?status|생사|상태)\\s*[:=-])?[\\s,:(\\[—–-]*(?:(?:is|remains|still|currently|has|은|는|이|가|께서는|께서|현재|아직|여전히)\\s*){0,3}('+alive+'|'+dead+')(?=$|[.,\\s)\\]!?])');
 function status(value){
-    const m=!uncertain.test(value)&&statusRE.exec(value);
+    const m=!uncertain.test(value)&&!nonliteralStatus(value)&&statusRE.exec(value);
     return m?re('^(?:'+alive+')$').test(m[1])?'alive':'dead':'unknown';
 }
 function person(s){
@@ -107,11 +110,11 @@ function allowed(e,source,actor){
     if(e.disable||e.enabled===false||typeof e.content!=='string'||e.content.length>32768||
         scope(e,actor)==='blocked'||confidential.test(fold(String(e.comment||''))))return false;
     if(source==='active')return true;
-    // Reading typed constraints never triggers another entry. Respect all
-    // other ST conditions, including excludeRecursion, probability and groups.
+    // A direct local read doesn't activate WI or initiate recursion.
+    // Recursion-excluded records are limited to the event reader below.
     if(!Array.isArray(e.key)||e.key.length>100||
         (e.scanDepth!=null&&(!Number.isInteger(e.scanDepth)||e.scanDepth<0)))return false;
-    return eligible({...e,scanDepth:null,preventRecursion:false});
+    return eligible({...e,scanDepth:null,preventRecursion:false,excludeRecursion:false});
 }
 function linesOf(text){
     // Mark subordinate labels before trimming whitespace. A nested status
@@ -139,12 +142,14 @@ function safe(text){
 }
 
 export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=false,card={},onActive}={}){
-    const result={facts:[],scanned:0,matched:0,ambiguous:0};
+    const result={facts:[],scanned:0,matched:0,ambiguous:0,evidence:0,history:0};
     if(!cleanName(actor)||(typeof user==='string'&&fold(actor)===fold(user)))return result;
     card=card||{};
-    const hero=names(actor,card);
+    const hero=names(actor,card,user);
+    if(!hero)return result;
     const who='(?<![\\p{L}-])(?:'+hero+')(?![A-Za-z-])';
     const owner="(?:"+who+"(?:['’]s\\s+|\\s*의\\s*))";
+    const history=familyReader(owner);
     const field=re('^(?:(?:his|her|their)\\s+|'+owner+')?'+role+'(?:\\s*[:=—–-]\\s*|\\s+is\\s+|(?:은|는)\\s*)');
     const relative=re(owner+'(?:only\\s+|elder\\s+|older\\s+|younger\\s+)?'+role);
     const of=re('(?<![\\p{L}-])'+role+'\\s+(?:of|to)\\s+'+who+'(?=$|[.,\\s(])');
@@ -154,14 +159,17 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
     const isActor=re('^(?:'+hero+')$');
     // Optional per-turn probe for an exact match in the assembled prompt.
     // References never become part of the returned facts or diagnostics.
-    const found=new Map(),origin=new WeakMap();
-    let activeEntry;
-    const add=(relation,subject,state,source)=>{
+    const found=new Map(),origin=new WeakMap(),events=new WeakSet();
+    let currentEntry;
+    const add=(relation,subject,state,source,event=false,restricted=false)=>{
         if(!relation||(!subject&&state==='unknown'&&relation==='self'))return;
         if(subject&&user&&typeof user==='string'&&exactName(subject,user))return;
         const list=found.get(relation)||[];
-        list.push({relation,subject,owner:actor,status:state,source,explicit:state!=='unknown'});
-        if(activeEntry)origin.set(list.at(-1),activeEntry);
+        const fact={relation,subject,owner:actor,status:state,source,explicit:state!=='unknown'};
+        if(restricted)fact.restricted=true;
+        if(event)events.add(fact);
+        if(currentEntry)origin.set(fact,currentEntry);
+        list.push(fact);
         found.set(relation,list);
     };
     const cardLinks=[];
@@ -183,6 +191,7 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
         const text=value.replace(/\{\{char\}\}/giu,()=>actor);
         if(!safe(text))continue;
         const lines=linesOf(text);
+        history(lines,(role,state)=>add(role,'',state,'card',true));
         readFamily(lines,'card');
         for(const state of structuredStatus(lines,actor))add('self',actor,state,'card');
     }
@@ -193,9 +202,21 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
         if(left<0)break;
         result.scanned++;
         const text=e.content.normalize('NFKC').trim();
-        if(!text||(!cardLinks.length&&!mentions.test(text))||!safe(text))continue;
-        activeEntry=source==='active'?e:null;
-        const lines=linesOf(text);
+        if(!text||(!cardLinks.length&&!mentions.test(text)))continue;
+        // Only a recognized opening rubric is eligible. Other privacy
+        // markings, tags, unsafe content and knowledge limits still veto it.
+        // Neither this text nor a name from it is exported as a hint.
+        const body=text.replace(/^private (?:family history|history|context)\.\s*/iu,'');
+        const restricted=body!==text||source==='loaded'&&!!e.excludeRecursion;
+        if(!safe(body)||/\b(?:unbeknownst|never (?:knew|learned|told)|not (?:aware|known)|kept from|without (?:his|her|their) knowledge)\b|알지 못|모르는|모르고|몰랐/iu.test(body))continue;
+        currentEntry=e;
+        const lines=linesOf(body);
+        const eventLines=new Set();
+        history(lines,(role,state,index)=>{
+            eventLines.add(index);
+            add(role,'',state,source,true,restricted);
+        });
+        if(restricted)continue;
         let subject=profileName(lines.join('\n'),e);
         if(subject&&hangulRoles.some(k=>fold(subject).includes(k)))subject='';
         if(lines.filter(l=>/^(?:full name|name|성명|이름)\s*[:=-]/iu.test(l)).length>1)continue;
@@ -211,8 +232,11 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
         const female=/^(?:lady|dame|mrs|madam|duchess|countess|princess)\s/iu.test(subject)||/^(?:gender|sex|성별)\s*[:=]\s*(?:female|여성)|^title:\s*(?:dowager )?(?:duchess|countess)\b/imu.test(text);
         const male=/^(?:lord|sir|mr|duke|count|prince)\s/iu.test(subject)||/^(?:gender|sex|성별)\s*[:=]\s*(?:male|남성)/imu.test(text);
         for(let i=0;i<lines.length;i++){
+            // A named parent's fate in someone else's biography does not
+            // identify the subject of that biography as the parent.
+            if(eventLines.has(i))continue;
             const line=lines[i];
-            if(uncertain.test(line))continue;
+            if(uncertain.test(line)||(/\b(?:dead|died|alive|passed away|executed)\b|사망|생존|처형|살아/iu.test(line)&&nonliteralStatus(line)))continue;
             const match=relative.exec(line)||of.exec(line);
             if(match){
                 let before=line.slice(0,match.index).trim();
@@ -271,15 +295,25 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
         if(named.some(f=>!exactName(f.subject,person))||known.some(f=>f.status!==known[0].status)){
             result.ambiguous++;continue;
         }
-        const first=known[0]||list[0];
+        // Never resolve contradictory accounts by majority vote. A public
+        // profile saying 'unknown' cannot declassify a private status.
+        const first=known.find(f=>!f.restricted)||known[0]||list[0];
         const score=(relation!=='self'&&re(relations[relation]).test(query)?10:0)+
             (['mother','father'].includes(relation)?4:0)+(first.explicit?2:0);
-        ranked.push({score,entry:origin.get(first),fact:{...first,subject:person}});
+        ranked.push({score,list,fact:{...first,subject:person}});
     }
     result.matched=ranked.length;
+    const evidence=new Set();
     result.facts=ranked.sort((a,b)=>b.score-a.score).slice(0,4).map(x=>{
-        if(x.entry&&typeof onActive==='function')onActive(x.entry);
+        if(x.list.some(f=>events.has(f)))result.history++;
+        for(const f of x.list){
+            const e=origin.get(f);
+            if(!e||evidence.has(e))continue;
+            evidence.add(e);
+            if(f.source==='active'&&typeof onActive==='function')onActive(e);
+        }
         return x.fact;
     });
+    result.evidence=evidence.size;
     return result;
 }

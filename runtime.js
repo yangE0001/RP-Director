@@ -54,7 +54,8 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         t.originals=new Set();
         const input={onActive:e=>t.originals.add(e.content),loaded:t.loaded,activated:t.activated,actor:t.speaker,user:t.user,rows:t.rows,
             explore:t.settings.explore,card:t.card};
-        const {facts,guard,instruction,error}=inspectContinuity(input);
+        const {facts,guard,instruction,sensitive,error}=inspectContinuity(input);
+        t.privateGuard=sensitive;
         t.facts=facts;
         t.continuity=instruction;
         t.guard={...guard,overflow:!!t.overflow,shared:t.sent===instruction};
@@ -93,7 +94,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             draft.refs=Math.max(0,draft.refs-(t.refs||0));
             t.cueId=undefined;
         }
-        const protectedTurn=Boolean(t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
+        const protectedTurn=Boolean(t.privateGuard || t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
         t.sensitive=protectedTurn;
         ctx().setExtensionPrompt(ID,draft.prompt,t.location.position,t.location.depth,false);
         t.view={...draft,lore,guard:t.guard,profile:t.profile,note:t.note,location:t.location.label,
