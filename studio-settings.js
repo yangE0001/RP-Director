@@ -3,6 +3,7 @@ export const controls = {
     mode:['분석 방식',{base:'기본 · 로컬',helper:'기존 AI',jev:'Jev 직접 연결',server:'Jev 서버 연결'}],
     combine:['Jev와 기존 AI 결합',false],
     writer:['작가 모드 · 기존 AI 사용',false],
+    writerTimeout:['작가 대기 시간',{'12':'12초','18':'18초 · 기본','30':'30초','45':'45초'}],
     intensity:['연출 개입 강도',{auto:'자동',low:'절제',balanced:'균형',high:'적극'}],
     genre:['장르',{auto:'자동',일상:'일상',추리:'추리',스릴러:'스릴러',공포:'공포',로맨스:'로맨스',모험:'모험',코미디:'코미디',정치:'정치',판타지:'판타지'}],
     freedom:['창작 자유도',{limited:'제한적',strict:'엄격',free:'자유'}],
@@ -19,10 +20,18 @@ export const controls = {
     spoilers:['스포일러 방지',{full:'완전',partial:'부분',off:'해제'}],
     enabled:['이 채팅에서 사용',false],
 };
+export function writerWaitSeconds(v){
+    const value=typeof v==='number'?String(v):v;
+    return typeof value==='string'&&Object.hasOwn(controls.writerTimeout[1],value)?Number(value):18;
+}
 export function studioSettings(values={}){
     const out={};
     for(const [k,[,opts]] of Object.entries(controls)){
         const v=values[k];
+        if(k==='writerTimeout'){
+            out[k]=String(writerWaitSeconds(v));
+            continue;
+        }
         out[k]=typeof opts==='boolean'?(typeof v==='boolean'?v:opts)
             :typeof v==='string'&&Object.hasOwn(opts,v)?v:Object.keys(opts)[0];
     }

@@ -1,4 +1,5 @@
 import {guardLog} from './continuity.js';
+import {timingsOf,worldSummary} from './observations.js';
 import { isVoicePin, sanitizeVoice } from './voice.js';
 
 // The journal lives with the chat. Replaying only entries whose prefix still
@@ -97,9 +98,11 @@ function measurements(input,keys){
 }
 const count=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
 function logFields(x){
+    const hints=Array.isArray(x.hints)?x.hints.slice(0,2).filter(k=>typeof k==='string'&&/^[a-z0-9]{1,3}-[a-z0-9]{1,7}$/.test(k)):[];
     const scores=measurements(x.scores,['stalled','decision','emotional','repetition','descriptive','hook']);
     const extra=measurements(x.extra,['initiative','progress','emotion','drift','opportunity','rapport','conflict','diversity']);
     return {scores,extra,guard:guardLog(x.guard),brief:clean(x.brief,200),calls:clean(x.calls,200),refs:count(x.refs),tokens:count(x.tokens),
+        timings:timingsOf(x.timings),world:worldSummary(x.world),hints:hints.length?hints:undefined,
         voiceProfile:sanitizeVoice(x.voiceProfile),
         goal:clean(x.goal,240),review:clean(x.review,64),cueId:clean(x.cueId,70)||undefined,actor:clean(x.actor,80),delivery:clean(x.delivery,130),note:clean(x.note,350),
         summary:clean(x.summary,480),result:clean(x.result,150),time:Number.isFinite(x.time)?x.time:0,
@@ -237,6 +240,7 @@ export function resultLog(j,state,t,analysis,text){
     const usedPlan=!held&&view.notes?.includes('보조 AI 행동 후보')&&t.plan&&!t.sensitive;
     const match=usedPlan&&overlap(t.plan,terms(text))>=2?' · 제안과 공통 어휘 감지':'';
     const log={...logFields({actor,guard:view.guard,goal:usedPlan&&t.writer?t.plan:'',scores:t.scores,note:view.note,summary:view.notes?.join(' · '),
+        timings:view.timings,world:view.world,hints:t.hints,
         brief:view.brief,calls:view.calls,refs:view.refs,tokens:view.tokens,extra:view.extra,voiceProfile:analysis.voiceProfile,
         delivery:view.delivery,result:result+(repeated?' · 연속 '+analysis.streak+'회':'')+match,
         time:Date.now(),duration:t.duration,chars:view.prompt?.length,cueId:held?undefined:t.cueId}),at:state.at,key:state.key};

@@ -141,7 +141,23 @@ function safe(text){
     return !unsafe.test(norm)&&!confidential.test(norm)&&!norm.includes('[rp:');
 }
 
-export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=false,card={},onActive}={}){
+// Only cache text processing. Audience, eligibility, speaker aliases, evidence
+// and current relevance are reevaluated even when ST reuses the same entry.
+function entryText(e,cache){
+    const old=cache?.get(e);
+    if(old&&old.raw===e.content)return old;
+    const item={raw:e.content,text:e.content.normalize('NFKC').trim()};
+    cache?.set(e,item);
+    return item;
+}
+function prepareLines(item){
+    const body=item.text.replace(/^private (?:family history|history|context)\.\s*/iu,'');
+    item.private=body!==item.text;
+    if(!safe(body)||/\b(?:unbeknownst|never (?:knew|learned|told)|not (?:aware|known)|kept from|without (?:his|her|their) knowledge)\b|알지 못|모르는|모르고|몰랐/iu.test(body))return null;
+    return linesOf(body);
+}
+
+export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=false,card={},onActive,textCache}={}){
     const result={facts:[],scanned:0,matched:0,ambiguous:0,evidence:0,history:0};
     if(!cleanName(actor)||(typeof user==='string'&&fold(actor)===fold(user)))return result;
     card=card||{};
@@ -201,16 +217,16 @@ export function collectCanon({loaded,activated=[],rows=[],actor,user,explore=fal
         left-=e.content.length;
         if(left<0)break;
         result.scanned++;
-        const text=e.content.normalize('NFKC').trim();
+        const item=entryText(e,textCache),{text}=item;
         if(!text||(!cardLinks.length&&!mentions.test(text)))continue;
         // Only a recognized opening rubric is eligible. Other privacy
         // markings, tags, unsafe content and knowledge limits still veto it.
         // Neither this text nor a name from it is exported as a hint.
-        const body=text.replace(/^private (?:family history|history|context)\.\s*/iu,'');
-        const restricted=body!==text||source==='loaded'&&!!e.excludeRecursion;
-        if(!safe(body)||/\b(?:unbeknownst|never (?:knew|learned|told)|not (?:aware|known)|kept from|without (?:his|her|their) knowledge)\b|알지 못|모르는|모르고|몰랐/iu.test(body))continue;
+        if(item.lines===undefined)item.lines=prepareLines(item);
+        const {lines}=item;
+        if(!lines)continue;
+        const restricted=item.private||source==='loaded'&&!!e.excludeRecursion;
         currentEntry=e;
-        const lines=linesOf(body);
         const eventLines=new Set();
         history(lines,(role,state,index)=>{
             eventLines.add(index);

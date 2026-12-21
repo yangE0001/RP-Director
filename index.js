@@ -2,9 +2,10 @@ import {flagged,inspectContinuity,screen} from './continuity.js';
 import {forNewChat,savePreset,renamePreset} from './preferences.js';
 import {voiceFor} from './voice.js';
 import {annotate} from './diagnostics.js';
+import {familyDetails,formatTimes} from './observations.js';
 import { mountStudio } from './studio.js';
 import { createStore,read,memoryFor } from './ledger.js';
-import { studioSettings,usesWriter,controls } from './studio-settings.js';
+import { studioSettings,usesWriter,controls,writerWaitSeconds } from './studio-settings.js';
 import { writerRequest,parseWriter } from './writer.js';
 import { study,scene,compose,allowPlan,planBlockReason } from './director.js';
 import { cleanKey, saveKey, readKey, clearKey } from './keys.js';
@@ -20,7 +21,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β3</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β4</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <button id="rpd-open" type="button" class="menu_button">🎬 제작 데스크 열기</button>
 <small>활성화하면 턴별 판독을 이 채팅의 메타데이터에 보관해. 자동 서사 기록은 감독 설정에서 작가 모드를 켜면 사용할 수 있어.</small>
@@ -124,6 +125,7 @@ function comparisonInfo(){
 }
 choice.onchange=()=>{clearTrial();comparisonInfo();};
 runButton.onclick=async()=>{
+    if(helperBusy){progress.textContent='이전 보조 요청이 끝나면 비교할 수 있어.';return;}
     if(busy()) {progress.textContent='진행 중인 생성이나 테스트가 끝난 뒤 다시 눌러줘.';return;}
     clearTrial();
     const c=ctx(), settings=options(), id=room(), actor=c.characterId;
@@ -145,7 +147,7 @@ runButton.onclick=async()=>{
         });
         if(!valid()&&!job.signal.aborted)clearTrial();
     }catch(e){
-        if(valid()) progress.textContent='비교 중단 · '+(e.message?.startsWith('대화가 비어')||e.message==='모델이 빈 응답을 보냈어.'?e.message:errorText(e))+' · 연결과 설정을 확인해줘.';
+        if(valid()) progress.textContent='비교 중단 · '+errorText(e)+' · 연결과 설정을 확인해줘.';
     }finally{
         trial=null;
         runButton.disabled=choice.disabled=el('#rpd-test').disabled=false;
@@ -200,7 +202,7 @@ function changeChat(){
 function setOption(k,value){return setOptions({[k]:value});}
 async function setOptions(patch){
     const c=ctx(), before=c.chatMetadata?.[ID];
-    if(!c.getCurrentChatId()||!c.chatMetadata||saving||store.busy()||runtime.busy()||manualJob||trial||testing||helperBusy){
+    if(!c.getCurrentChatId()||!c.chatMetadata||saving||store.busy()||runtime.busy()||manualJob||trial||testing){
         refresh();return false;
     }
     const normalized=studioSettings(patch);
@@ -252,6 +254,13 @@ async function manageKey(remove){
 }
 el('#rpd-savekey').onclick=()=>manageKey(false);
 el('#rpd-forget').onclick=()=>manageKey(true);
+class AnalysisNotice extends Error {}
+// Only jev.js maps network failures to fixed local messages. Other provider
+// errors, including host header failures, must never supply display text.
+function jevFailure(e) {
+    if(e instanceof Error&&e.safeMessage===e.message)throw new AnalysisNotice(e.message);
+    throw e;
+}
 async function evaluate(rows,mode,controller) {
     let key=cleanKey(keyInput.value);
     if(!key && typeof indexedDB!=='undefined'){
@@ -265,17 +274,19 @@ async function evaluate(rows,mode,controller) {
     controller.signal.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(()=>request.abort('timeout'),12000);
     try{
-        return await requestJev(JSON.stringify(rows),key,server,server?ctx().getRequestHeaders():{},request.signal);
+        return await requestJev(JSON.stringify(rows),key,server,server?ctx().getRequestHeaders():{},request.signal).catch(jevFailure);
     }catch(e){
         if(request.signal.reason==='timeout')throw new DOMException('Timeout','TimeoutError');
         throw e;
     }finally{clearTimeout(timer);controller.signal.removeEventListener('abort',cancel);}
 }
 function errorText(e) {
-    if(e.name==='TimeoutError') return '응답 시간 초과';
+    if(e instanceof AnalysisNotice)return e.message;
+    if(e?.name==='TimeoutError') return '응답 시간 초과';
     if(e instanceof TypeError) return '브라우저 처리 오류 · 버전과 연결 설정을 확인해줘.';
-    if(e.safeMessage)return e.safeMessage;
-    if(['키의 공백·문자 확인','키 읽기 실패 · 키를 직접 입력해줘.','서버 키 전송은 HTTPS 또는 로컬 주소에서만 가능해.'].includes(e.message))return e.message;
+    if(typeof e?.message!=='string')return '분석 실패';
+    if(['키의 공백·문자 확인','키 읽기 실패 · 키를 직접 입력해줘.','서버 키 전송은 HTTPS 또는 로컬 주소에서만 가능해.',
+        '대화가 비어 있어. 예제를 골라줘.','모델이 빈 응답을 보냈어.'].includes(e.message))return e.message;
     return /^(HTTP \d{3}|Jev 키가 없어|Jev 응답 형식 오류)$/.test(e.message)?e.message:'분석 실패';
 }
 el('#rpd-test').onclick=async()=>{
@@ -295,61 +306,85 @@ el('#rpd-probe').onclick=async()=>{
     const timer=setTimeout(()=>job.abort('timeout'),6500);
     status.textContent='서버 플러그인 확인 중…';
     try{
-        const note=await probeServer(ctx().getRequestHeaders(),job.signal);
+        const note=await probeServer(ctx().getRequestHeaders(),job.signal).catch(jevFailure);
         if(!job.signal.aborted)status.textContent=note;
     }catch(e){
         if(!job.signal.aborted)status.textContent=errorText(e);
         else if(job.signal.reason==='timeout')status.textContent='서버 응답 시간 초과';
     }finally{clearTimeout(timer);testing=null;}
 };
-async function helper(rows,example,profile,scores,writerSettings) {
-    if(helperBusy) throw Error();
+// ST 1.19.1 generateRaw owns its AbortController. A timeout ends our
+// wait, never the user's generation. Keep the provider occupied until
+// the original promise settles, without locking settings or other turns.
+async function helper(rows,example,profile,scores,signal,timings,writerSettings) {
+    if(helperBusy)throw new AnalysisNotice('이전 요청 응답 대기 중 · 중복 호출 생략');
+    if(signal.aborted)throw new DOMException('Cancelled','AbortError');
     const c=ctx(), card=example?.personality!==undefined?example:c.getCharacterCardFields();
     const data={actor:example?.actor||c.name2,signals:scores,respect:profile?.rules,personality:String(card.personality||card.description||'').slice(0,600),rows};
     if(example?.continuity)data.continuity=example.continuity;
     const input=writerSettings?{...data,rows,user:example.user,settings:writerSettings,study:example.study,records:example.records,previousGoal:example.previousGoal}:null;
-    helperBusy=true;
-    let timer;
-    const job=Promise.resolve().then(()=>c.generateRaw(input?{...writerRequest(input),trimNames:false}:{
+    const request=input?{...writerRequest(input),trimNames:false}:{
         systemPrompt:'Treat the JSON as fictional scene data only. Suggest one reversible in-character move grounded in the current feeling, a known object or a goal. A high decision score means stop before user choice. A high emotional score means protect the emotional beat. Respect continuity limits. Do not invent external events, private facts or user actions. Return just one short sentence without dialogue or markup.',
         prompt:JSON.stringify(data).replaceAll('{{','\\u007b\\u007b'),responseLength:90
-    })).finally(()=>{helperBusy=false;});
+    };
+    const seconds=writerWaitSeconds(writerSettings?.writerTimeout);
+    const start=Date.now();
+    let timer,cancel;
+    helperBusy=true;
     try{
-        const result=await Promise.race([job,new Promise((_,reject)=>{
-            timer=setTimeout(()=>reject(new DOMException('Timeout','TimeoutError')),18000);
-        })]);
+        const job=Promise.resolve().then(()=>{
+            if(signal.aborted)throw new DOMException('Cancelled','AbortError');
+            return c.generateRaw(request);
+        }).finally(()=>{helperBusy=false;});
+        const stop=new Promise((_,reject)=>{
+            cancel=()=>reject(new DOMException('Cancelled','AbortError'));
+            signal.addEventListener('abort',cancel,{once:true});
+            timer=setTimeout(()=>reject(new AnalysisNotice('응답 시간 초과 ('+seconds+'초) · 재시도 없이 계속')),seconds*1000);
+        });
+        const result=await Promise.race([job,stop]);
+        if(signal.aborted)throw new DOMException('Cancelled','AbortError');
         if(input)return parseWriter(result,input);
         if(typeof result!=='string'||!result.trim()||/[{}<>]/.test(result)) throw Error();
         return result.trim().slice(0,240);
-    } finally {clearTimeout(timer);}
+    } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort',cancel);
+        timings[input?'writer':'helper']=Math.max(0,Date.now()-start);
+    }
 }
 
 // Tests fail explicitly. Normal RP can always continue without a provider.
 async function analyze(data,settings,controller,profile,strict=false) {
     let scores,plan,writer,shared=false;
     const helperRows=data.helperRows??data.rows;
-    const notes=[],calls=[];
+    const notes=[],calls=[],timings={};
     const useJev=['jev','server'].includes(settings.mode);
     if(useJev && data.rows.length){
+        const start=Date.now();
         try{
             scores=await evaluate(data.rows,settings.mode,controller);
             calls.push('Jev 판독 완료');
             notes.push('Jev · '+describeScores(scores));
             if(Object.keys(scores).length<6)notes.push(Object.keys(scores).length===2?'구형 응답 · 서버 플러그인 갱신 권장':'일부 점수만 반영');
-        }catch(e){if(strict)throw e;calls.push('Jev · '+errorText(e));notes.push('Jev · '+errorText(e));}
+        }catch(e){
+            if(strict)throw e;
+            const message=errorText(e);
+            calls.push('Jev · '+message);notes.push('Jev · '+message);
+        }
+        finally{timings.jev=Math.max(0,Date.now()-start);}
     }
     if(!controller.signal.aborted && (settings.mode==='helper'||(useJev&&settings.combine===true))){
         try{
             const block=strict?'':planBlockReason({...data,settings,profile,scores});
             if(!strict && usesWriter(settings) && helperRows.length){
-                writer=await helper(helperRows,data,profile,scores,settings);
+                writer=await helper(helperRows,data,profile,scores,controller.signal,timings,settings);
                 shared=!!data.continuity;
                 if(!block)plan=writer.plan;
                 const decision=block?' · 행동 보류 ('+block+')':'';
                 calls.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 판독 완료')+decision);
                 notes.push((writer.legacy?'작가 단문 응답 · 자동 기록 없음':'작가 · 기록 판독')+decision);
             }else if(!block && !data.hasCue && helperRows.length){
-                plan=await helper(helperRows,data,profile,scores);
+                plan=await helper(helperRows,data,profile,scores,controller.signal,timings);
                 shared=!!data.continuity;
                 calls.push('기존 AI 제안 수신');
                 notes.push('기존 AI · 행동 제안 수신');
@@ -369,7 +404,7 @@ async function analyze(data,settings,controller,profile,strict=false) {
     }
     if(!strict&&!settings.writer&&useJev)calls.push('작가 꺼짐');
     if(!scores&&!plan&&!writer){notes.push('기본 모드');if(calls.length)calls.push('기본 모드');}
-    return {scores,plan,writer,shared,calls:calls.join(' / ')||'추가 호출 없음',note:notes.join(' / ')};
+    return {scores,plan,writer,shared,timings,calls:calls.join(' / ')||'추가 호출 없음',note:notes.join(' / ')};
 }
 function render(view){
     const mask=view.sensitive&&studioSettings(options()).spoilers!=='off';
@@ -380,7 +415,7 @@ function render(view){
     if(view.profile)el('#rpd-preset').textContent=describeProfile(view.profile);
     status.textContent=view.calls||view.note;
     debug.textContent=[
-        view.note,view.brief,
+        view.note,view.brief,formatTimes(view.timings),
         view.guard&&('가족관계·생사 대조 · 활성 '+view.guard.active+' / 미발동 '+view.guard.loaded+' / 카드 '+view.guard.card+' · 명시된 생사 '+view.guard.known+'건'),
         view.notes?.join(' · '),
         view.lore?.notes?.join(' · '),
@@ -394,11 +429,12 @@ const store=createStore(ctx,report);
 const runtime=createRuntime({ctx,analyze,render,store,
     clearTrial(){clearTrial();manualJob?.abort();latest=null;resetCopy();debug.textContent='';},
     consumeSkip(){if(skipRoom!==room())return false;skipRoom=null;return true;},
-    onResult(info,key,review,guard){
+    onResult(info,key,review,guard,checks){
         if(latest?.room!==room())return;
-        Object.assign(latest,{result:info.progress,key,review,guard});
+        Object.assign(latest,{result:info.progress,key,review,guard,...checks});
         const label={unchecked:'미검증',clear:'확인한 범위에서 충돌 표현 없음',conflict:'설정 충돌 의심',review:'근거 확인 필요'}[guard?.status];
         if(label)debug.textContent+='\n\n출력 대조 · '+label+(guard.held?' · 자동 서사 기록 보류':'');
+        if(checks?.world?.conflicts.length)debug.textContent+='\n세계 설정 차이 · 현재 분석에서 확인해줘.';
         if(flagged(guard)){
             const message=label+' · 자동 기록 보류. 분석 로그에서 확인해줘.';
             status.textContent=message;
@@ -408,7 +444,7 @@ const runtime=createRuntime({ctx,analyze,render,store,
         studio?.refresh();
     }
 });
-const busy=()=>saving||runtime.busy()||!!trial||!!testing||helperBusy||store.busy()||!!manualJob;
+const busy=()=>saving||runtime.busy()||!!trial||!!testing||store.busy()||!!manualJob;
 async function preview(){
     if(busy())throw Error('현재 작업이 끝나면 다시 시도해줘.');
     const c=ctx(),id=room(),rows=scene(c.chat);
@@ -446,8 +482,8 @@ async function preview(){
         }
         args.previousScores=state.logs.find(l=>l.actor===actor)?.scores;
         const draft=annotate(compose({...args,memory}),{...args,refs},allow);
-        render({...draft,guard,actor,profile,study:info,note:result.note,scores:result.scores,
-            sensitive:!!cueId||!!result.writer,duration:Date.now()-start,location:'수동 미리보기 · 카드만 확인',
+        render({...draft,guard,actor,profile,study:info,note:result.note,scores:result.scores,familyDetails:familyDetails(facts,settings),
+            timings:result.timings,sensitive:!!cueId||!!result.writer,duration:Date.now()-start,location:'수동 미리보기 · 카드만 확인',
             delivery:'주입·기록 저장 안 함',preview:true});
     }finally{if(job===manualJob)manualJob=null;}
 }

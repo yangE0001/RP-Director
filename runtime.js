@@ -7,6 +7,8 @@ import {visible,prose} from './prose.js';
 import { defaults, compose, scene, study, allowPlan } from './director.js';
 import { inspectPreset } from './preset.js';
 import { selectLore } from './lore.js';
+import {prepareWorld} from './world-check.js';
+import {familyDetails,timingsOf,worldSummary} from './observations.js';
 
 export const ID='yuni_rp_director';
 export const room=c=>JSON.stringify([c.groupId,c.getCurrentChatId()]);
@@ -36,6 +38,8 @@ export function placement(c){
 
 export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>{},consumeSkip=()=>false}) {
     let active=null, late=null, expiry;
+    const textCaches=new WeakMap();
+    const tick=()=>globalThis.performance?.now?.()??Date.now();
     function current(t){
         if(!t || active!==t || t.controller.signal.aborted)return false;
         const now=ctx();
@@ -51,10 +55,20 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         clearPrompt();
     }
     function assess(t){
+        const start=tick();
         t.originals=new Set();
+        // New chat metadata gets its own cache. Entry objects, names and
+        // source text are never used as persistent storage keys.
+        if(t.meta&&typeof t.meta==='object'&&!textCaches.has(t.meta))textCaches.set(t.meta,new WeakMap());
         const input={onActive:e=>t.originals.add(e.content),loaded:t.loaded,activated:t.activated,actor:t.speaker,user:t.user,rows:t.rows,
-            explore:t.settings.explore,card:t.card};
+            explore:t.settings.explore,card:t.card,textCache:textCaches.get(t.meta)};
         const {facts,guard,instruction,sensitive,error}=inspectContinuity(input);
+        t.reviewWorld=null;t.worldError=false;
+        if(t.activated?.length){
+            try{t.reviewWorld=prepareWorld(input);}
+            catch{t.reviewWorld=null;t.worldError=true;}
+        }
+        t.loreMs=(t.loreMs||0)+tick()-start;
         t.privateGuard=sensitive;
         t.facts=facts;
         t.continuity=instruction;
@@ -68,10 +82,12 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         if(!current(t)||t.sealed)return;
         let lore;
         if(t.loaded||t.activated){
+            const start=tick();
             try {
                 lore=selectLore({loaded:t.loaded,activated:t.activated||[],actor:t.speaker,
-                    rows:t.rows,explore:t.settings.explore===true});
+                    rows:t.rows,explore:t.settings.explore===true,recentHints:t.recentHints});
             }catch{lore={notes:['로어북 분석 오류 · 추가 참조 생략']};}
+            t.loreMs+=tick()-start;
         }
         const state=filter.keepState(t.state);
         const screened=filter.proposals(t.result?.plan,t.result?.writer);
@@ -89,6 +105,9 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         }
         const args={...t,actor:t.speaker,lore};
         const draft=annotate(compose(args),args,allowPlan(args));
+        if(lore?.notes?.includes('최근 중복 발췌 생략'))draft.notes.push('최근 중복 발췌 생략');
+        if(t.worldError)draft.notes.push('세계 설정 대조 불가');
+        t.hints=draft.notes.includes('설정 참조')?lore?.hintIds:undefined;
         if(t.checkError)draft.notes.push('가족 설정 판독 실패 · 일반 보호만 적용');
         if(t.memory&&!draft.notes.includes('서사 기록 참조')){
             draft.refs=Math.max(0,draft.refs-(t.refs||0));
@@ -96,8 +115,10 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         }
         const protectedTurn=Boolean(t.privateGuard || t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
         t.sensitive=protectedTurn;
+        t.duration=Math.max(0,Date.now()-t.start);
         ctx().setExtensionPrompt(ID,draft.prompt,t.location.position,t.location.depth,false);
         t.view={...draft,lore,guard:t.guard,profile:t.profile,note:t.note,location:t.location.label,
+            timings:timingsOf({...t.timings,lore:t.loreMs}),familyDetails:familyDetails(t.facts,t.settings),
             study:t.study,scores:t.scores,duration:t.duration,sensitive:t.sensitive,actor:t.speaker,
             delivery:'등록 완료 · 조립 결과 미확인'};
         render(t.view);
@@ -127,7 +148,6 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             Object.assign(t,result);
             if(result?.shared)t.sent=t.continuity;
             t.guard.shared=!!result?.shared;
-            t.duration=Date.now()-t.start;
             t.ready=true;
             apply(t,filter);
         }catch{
@@ -155,6 +175,8 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             try{state=read(c,history);}catch{store?.report('기록을 읽지 못해 이번에는 대화만 분석해.');}
             t.study=voiceFor(history,speaker,info,state);
             t.previousScores=state?.logs.find(l=>l.actor===speaker)?.scores;
+            t.recentHints=state?.logs.filter(l=>l.actor===speaker&&state.at-l.at<=6)
+                .slice(0,2).flatMap(l=>Array.isArray(l.hints)?l.hints.slice(0,2):[])||[];
             t.start=start;t.user=c.name1;t.state=state;
             t.input={actor:speaker,user:c.name1,rows:t.rows,settings};
             try{t.card=c.getCharacterCardFields?.()||{};}catch{t.card={};}
@@ -210,6 +232,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         t.originals=null;
         t.view.delivery=count===1?'조립된 프롬프트에서 1회 확인':
             count===0?'조립 결과에서 일치 문구 미확인 · 변환 또는 누락 가능':'조립 결과에서 중복 감지';
+        if(!count)t.hints=undefined;
         t.sealed=true;
         t.loaded=t.activated=t.card=t.state=t.result=null;
         render(t.view);
@@ -230,7 +253,14 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
         const text=prose(m.mes);
         if(!text||/^(?:\.{1,3}|…)$/.test(text))return;
         t.received=true;
+        const start=tick();
         const verdict=inspectReply(text,t.facts,t.speaker,t.user);
+        if(t.reviewWorld){
+            try{t.view.world=worldSummary(t.reviewWorld(text));}
+            catch{t.view.notes.push('세계 설정 대조 불가');}
+            t.reviewWorld=null;
+        }
+        t.view.timings=timingsOf({...t.view.timings,reply:tick()-start});
         t.guard={...t.guard,...verdict,held:flagged(verdict)};
         t.view.guard=t.guard;
         const state=read(c),info=voiceFor(c.chat,t.speaker,study(c.chat,t.speaker),state);
@@ -249,7 +279,8 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             // attach an older receipt to a later view of the same room.
             const now=ctx();
             if((active===t||late===t)&&!t.cancelled&&now.chatMetadata===t.meta&&room(now)===t.room&&
-                snapshot(now.chat).key===state.key)onResult(info,state.key,t.guard.held?undefined:t.writer?.review,t.guard);
+                snapshot(now.chat).key===state.key)onResult(info,state.key,t.guard.held?undefined:t.writer?.review,t.guard,
+                    {world:t.view.world,timings:t.view.timings,notes:t.view.notes});
         }
     }
     function bind(on){

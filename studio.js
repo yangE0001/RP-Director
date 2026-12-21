@@ -1,6 +1,6 @@
 import { css,I } from './studio-theme.js';
 import {e,btn,tag,card,head,stack,row,two,empty,line,select,sw,setting,stripScores} from './studio-elements.js';
-import {miniPanel,defaultPanel,defaultDialog,bars,logDetail,voicePanel,guardAlert,guardWarning} from './studio-panels.js';
+import {miniPanel,defaultPanel,defaultDialog,bars,logDetail,voicePanel,guardAlert,guardWarning,worldAlert} from './studio-panels.js';
 import {isVoicePin,voicePin,voiceFor} from './voice.js';
 import {enablingWriter,preferences,isJev,costLabel} from './preferences.js';
 import { controls,usesWriter } from './studio-settings.js';
@@ -14,7 +14,7 @@ const snippet=(text,n=80)=>text.length>n?text.slice(0,n)+'…':text;
 const pad=(n,size=2)=>String(n).padStart(size,'0');
 const str=t=>String(t||'').trim();
 const filmTitle=t=>snippet(t.replace(/\s+/g,' '),24);
-const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β3</small></div></div>';
+const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β4</small></div></div>';
 export function dashboardData(c){
     const chat=c.chat||[],people=new Map(),scenes=[];
     let turns=0;
@@ -52,12 +52,12 @@ function frames(d){
 function summary(d,s,v){
     const last=d.logs[0],note=v?.brief||v?.notes?.join(' · ')||stripScores(v)||last?.brief||last?.summary||'아직 연출 기록이 없어. 현재 대화로 미리보기를 실행할 수 있어.';
     return row(tag(s.enabled?controls.intensity[1][s.intensity]+' 연출':'연출 꺼짐',true)+tag(s.genre==='auto'?d.info.genre:s.genre)+tag(v?.preview?'미리보기':d.info.progress))+
-        '<div class="quote">'+e(note)+'</div>'+guardAlert((v||last)?.guard)+row(I(16)+'<small>유저 선택 보호 · 문체 유지 '+controls.styleMode[1][s.styleMode]+'</small>');
+        '<div class="quote">'+e(note)+'</div>'+guardAlert((v||last)?.guard)+worldAlert((v||last)?.world)+row(I(16)+'<small>유저 선택 보호 · 문체 유지 '+controls.styleMode[1][s.styleMode]+'</small>');
 }
 function controlsPage(s,c){
     const block=(i,title,keys,tip='')=>card(head(i,title)+keys.map(k=>setting(s,k)).join('')+(tip?'<p class="note">'+e(tip).replaceAll('\n','<br><br>')+'</p>':''));
-    return '<div class="cols">'+block(0,'연결과 작가',['enabled','mode','combine','writer','explore'],
-        '기본 분석은 기기에서 해. Jev는 최근 대화와 이름을 받아. 작가 모드는 기록과 노출용 단서도 기존 AI에 보내고, 기록은 채팅에 남겨. 기존 AI와 Jev는 요금이 들 수 있어.\n'+
+    return '<div class="cols">'+block(0,'연결과 작가',['enabled','mode','combine','writer','writerTimeout','explore'],
+        '기본 분석은 기기에서 해. Jev는 최근 대화와 이름을 받아. 작가 모드는 기록과 노출용 단서도 기존 AI에 보내고, 기록은 채팅에 남겨. 기존 AI와 Jev는 요금이 들 수 있어. 대기 시간이 지나면 본문 생성을 계속해. 늦은 작가 응답은 버리지만 서버 요금은 발생할 수 있어.\n'+
         '미발동 탐색을 켜면 태그 없는 항목도 가족관계와 생사에 한해 대조해. 비공개 가족사에 명시된 화자 부모의 생사도 기기에서 확인해. 이때는 관련 장면에만 관계와 생사 지침을 본문과 기존 AI에 보내고, 가족사 원문은 따로 보내지 않아.')+
         defaultPanel(c,s)+
         block(6,'장면 연출',['genre','intensity','freedom','autonomy','pace','relationship','resolution'])+
@@ -111,7 +111,17 @@ export function mountStudio(api){
         if(!parent||document.getElementById('yuni-rpd-mini'))return;
         shortcut=document.createElement('button');shortcut.type='button';shortcut.id='yuni-rpd-mini';
         shortcut.title='RP Director · 미니 감독';shortcut.setAttribute('aria-label',shortcut.title);
-        shortcut.innerHTML=I(0);shortcut.onclick=()=>open(true);parent.append(shortcut);
+        shortcut.innerHTML=I(0);shortcut.onclick=()=>open(true);
+        // ST can stack the menu and wand in a narrow column. Anchor to the
+        // input instead so the shortcut stays to their right at either width.
+        const input=document.getElementById('send_textarea');
+        if(input&&input.parentElement===parent.parentElement&&parent.parentElement?.id==='nonQRFormItems'){
+            input.before(shortcut);
+        }else{
+            const wand=document.getElementById('extensionsMenuButton');
+            if(wand?.parentElement===parent)wand.after(shortcut);
+            else parent.append(shortcut);
+        }
     }
     function closeModal(){
         if(modal.open)modal.close();
@@ -184,7 +194,7 @@ export function mountStudio(api){
         case 6:return controlsPage(s,c);
         case 7:return stack(card(head(7,'판독 이력')+row(btn('재분석','preview','btn')+(v?btn('현재 분석','latest','btn'):''))+
             empty('최대 80개 · 출력 변화는 문장 비교에 따른 추정이야. 주입문 원문은 저장하지 않아.')+
-            (d.logs.map((l,i)=>line(['#'+l.at,l.actor,guardWarning(l.guard)].filter(Boolean).join(' · '),
+            (d.logs.map((l,i)=>line(['#'+l.at,l.actor,guardWarning(l.guard),l.world?.conflicts?.length?'세계 설정 확인':''].filter(Boolean).join(' · '),
                 stamp(l.time)+' · '+(l.brief||l.result)+' · '+l.delivery,'log:'+i)).join('')||empty('아직 저장된 판독이 없어.'))));
         }
     }
@@ -197,7 +207,7 @@ export function mountStudio(api){
         d=dashboardData(c);setClock(s.enabled&&!mini&&tab===0);
         desk.classList.toggle('compact',mini);
         shell.innerHTML=(mini?'':'<aside>'+brand+'<nav><span class="cap">WORKSPACE</span>'+[0,1,2,3,4].map(nav).join('')+
-            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β3</div></div></aside>')+
+            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β4</div></div></aside>')+
             '<section><header class="between">'+(mini?brand:'<div class="desk row">'+I(2)+e(snippet(str(c.getCurrentChatId()),30))+'</div><div class="mob">'+brand+'</div>')+
             row((mini?btn('감독실'+I(8),'tab:0','route'):btn(I(18),'mini','btn','미니 감독')+sw(s,'enabled'))+btn(I(9),'close','icon','닫기'))+
             '</header><main>'+(mini?'':'<div class="between" id="title"><h1>'+labels[tab]+'</h1>'+tag(controls.mode[1][s.mode],true)+'</div>')+
@@ -205,14 +215,15 @@ export function mountStudio(api){
         // The reply may arrive while the current analysis is already on screen.
         const panel=modal.open&&modal.querySelector?.('#liveAnalysis');
         if(panel&&v){
-            const expanded=Array.from(panel.querySelectorAll('details'),x=>x.open);
+            const expanded=new Set(Array.from(panel.querySelectorAll('details[open]'),x=>x.dataset?.section));
             const scroll=modal.scrollTop;
-            panel.innerHTML=logDetail(v);
-            panel.querySelectorAll('details').forEach((x,i)=>{x.open=!!expanded[i];});
+            panel.innerHTML=logDetail(v,undefined,s.spoilers==='off');
+            panel.querySelectorAll('details').forEach(x=>{x.open=!!x.dataset?.section&&expanded.has(x.dataset.section);});
             modal.scrollTop=scroll;
         }
     }
     function refresh(reset=false){
+        if(!shortcut||shortcut.isConnected===false)attach();
         if(reset){clearTimeout(timeout);closeModal();unlocked=false;selected='';filter='all';q('#toast').textContent='';}
         try{draw();}catch{if(desk.open)shell.innerHTML=card(empty('기록을 불러오지 못했어. 채팅을 확인해줘.')+btn('닫기','close','btn'));}
     }
@@ -315,7 +326,7 @@ export function mountStudio(api){
             if(!s.enabled||api.busy())return notify('연출을 켜고 생성이 끝난 뒤 사용해줘.');
             api.skip();refresh();notify(api.skipped()?'다음 생성 한 번 생략':'생략 취소');
         }
-        if(op==='latest'&&v)pop('현재 분석','<div id="liveAnalysis">'+logDetail(v)+'</div>');
+        if(op==='latest'&&v)pop('현재 분석','<div id="liveAnalysis">'+logDetail(v,undefined,s.spoilers==='off')+'</div>');
         if(op==='log')pop('#'+d.logs[n].at+' · '+d.logs[n].actor,logDetail(d.logs[n],d.logs.slice(n+1).find(l=>l.actor===d.logs[n].actor)?.scores));
         if(op==='scene'){
             const m=c.chat[n];if(visible(m)&&!m.extra?.ooc_chat)pop('#'+(n+1)+' · '+m.name,'<div class="body">'+e(prose(m.mes).slice(0,4000))+'</div>'+
@@ -378,5 +389,5 @@ export function mountStudio(api){
         if(f.dataset.key)option(f.dataset.key,f.value).catch(failed);
         if(f.id==='restore'){restore(f.files[0]).catch(failed);f.value='';}
     });
-    attach();refresh();return {open,refresh,notify};
+    refresh();return {open,refresh,notify};
 }

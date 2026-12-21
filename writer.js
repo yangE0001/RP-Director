@@ -135,6 +135,13 @@ function grades(extra){
     return Object.keys(valid).length?valid:undefined;
 }
 const tentative=/\b(?:will|might|perhaps|maybe|would|intends?|plans?|planned|planning|rumou?red|believes?|believed)\b|예정|계획|할지도|일지도|수도 있|[ㄹ을할갈낼볼줄될올]\s*것|추측|소문|오해/iu;
+const hearsay=/\b(?:rumou?rs?|hearsay|allegedly|supposedly|reportedly|claims? that|claimed that|they say|heard that|according to)\b|소문|풍문|전해 들|다고 들|라고 들|다는 주장|추정된|거짓말/iu;
+// A quote can omit the hedge at the beginning of its sentence. If the
+// same evidence occurs in a plain assertion too, that assertion may stand.
+function hearsayOnly(evidence,rows){
+    const passages=rows.flatMap(r=>r.text.split(/(?<=[.!?。！？])\s+|\n+/u)).filter(s=>s.includes(evidence));
+    return passages.length>0&&passages.every(s=>hearsay.test(s));
+}
 const horizonOf=r=>r.horizon==='long'?'long':'near';
 const ownRow=(r,actor)=>!!r&&!!person(actor)&&person(r.name)===person(actor);
 function triggerFor(value,users,rows,privateRecords){
@@ -196,6 +203,8 @@ export function parseWriter(text,{actor,user,records=[],rows,settings={},previou
         const title=clean(item.title,60),body=clean(item.text,220);
         const evidence=evidenceOf(item,hidden?own:replies.slice(-2));
         if(!title||!body||!evidence)continue;
+        if(['world','event','cast'].includes(kind)&&
+            (hearsay.test(body)||hearsay.test(evidence)||hearsayOnly(evidence,replies.slice(-2))))continue;
         // A promise may contain future tense. An event or setting cannot be a forecast.
         if(['world','event'].includes(kind)&&(item.horizon||item.trigger||tentative.test(body)||tentative.test(evidence)))continue;
         const old=[...all,...additions];
@@ -225,6 +234,7 @@ export function parseWriter(text,{actor,user,records=[],rows,settings={},previou
         if(item.status==='shown'&&(!privateRecord(r)||r.status!=='open'||r.orphaned))continue;
         const evidence=evidenceOf(item,replies.slice(-1));
         if(!evidence||evidence===r.evidence)continue;
+        if(!privateRecord(r)&&hearsayOnly(evidence,replies.slice(-1)))continue;
         const update={id:r.id,status:item.status,evidence};
         if(item.status==='open'){
             if(settings.freedom==='strict')continue;

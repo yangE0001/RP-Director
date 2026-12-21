@@ -3,6 +3,7 @@ import {e,btn,card,head,row,two,empty,tag,setting,stripScores,line} from './stud
 import {preferences,costLabel,isJev} from './preferences.js';
 import {controls,usesWriter} from './studio-settings.js';
 import {metrics} from './diagnostics.js';
+import {categories,formatTimes,worldSummary} from './observations.js';
 import {isVoicePin} from './voice.js';
 
 function presetDescription(s){
@@ -17,7 +18,7 @@ export function miniPanel(c,d,s,v,skipped){
     const last=v||d.logs[0];
     const caption=writer?'사용 중':s.writer?(usesWriter(s)?'감독 대기':'연결 필요'):'꺼짐';
     const message=last?.brief||last?.summary||last?.notes?.join(' · ')||'첫 턴을 생성하면 이곳에 연출 요약이 표시돼.';
-    const controlsHtml=['mode',...(isJev(s)?['combine']:[]),'intensity','freedom','spoilers'].map(k=>setting(s,k)).join('');
+    const controlsHtml=['mode',...(isJev(s)?['combine']:[]),...(usesWriter(s)?['writerTimeout']:[]),'intensity','freedom','spoilers'].map(k=>setting(s,k)).join('');
     return '<div class="stack quick">'+
         card(two('<h2>미니 감독</h2>','<span class="cap">SC. '+String(d.turns).padStart(3,'0')+'</span>')+
         '<div class="takeActions">'+shortcutButton('이 채팅 감독',0,'set:enabled',s.enabled,s.enabled?'켜짐':'꺼짐')+
@@ -25,7 +26,7 @@ export function miniPanel(c,d,s,v,skipped){
         '<div class="miniStatus">'+e(controls.mode[1][s.mode])+' · '+(s.enabled?'':'켜면 ')+e(costLabel(s))+'</div>'+
         (!s.enabled&&p.selected?btn(e(p.scope)+' 기본값으로 켜기 '+I(20),'activate','primary apply'):'')+
         (s.writer&&!usesWriter(s)?btn('작가 설정 끄기','set:writer','route'):'')+
-        (s.enabled&&last?'<div class="miniBrief">'+e(message)+'<small>'+e(stripScores(last))+'</small></div>'+guardAlert(last.guard):'')+
+        (s.enabled&&last?'<div class="miniBrief">'+e(message)+'<small>'+e(stripScores(last))+'</small></div>'+guardAlert(last.guard)+worldAlert(last.world):'')+
         '<div class="takeTools">'+btn(skipped?'생략 취소':'한 턴 생략','skip','btn')+btn('재분석','preview','btn')+
         btn(v?'현재 분석':'로그',v?'latest':'tab:7','btn')+'</div>','quickTop')+
         card(two('<h3>빠른 설정</h3>',btn('기본값 관리'+I(8),'defaults','route'))+controlsHtml+
@@ -88,7 +89,21 @@ export function guardAlert(g){
     const label=guardWarning(g);
     return label?'<span class="guardAlert" role="status">'+label+(g.held?' · 자동 기록 보류':'')+'</span>':'';
 }
-function continuity(g){
+export function worldAlert(value){
+    return worldSummary(value)?.conflicts.length?'<span class="guardAlert">세계 설정 확인</span>':'';
+}
+function worldPanel(value){
+    const w=worldSummary(value);
+    if(!w)return '';
+    const labels={conflicts:'차이 발견',uncertain:'판단 보류',matched:'일치'};
+    const rows=Object.keys(labels).filter(k=>w[k].length)
+        .map(k=>labels[k]+' · '+w[k].map(x=>categories[x]).join(', '));
+    if(!rows.length)return '<p class="execution">세계 설정 · 직접 대조할 항목이 없어.</p>';
+    return '<section class="guard'+(w.conflicts.length?' warn':'')+'"><b>세계 설정 대조</b><small>'+
+        rows.join('<br>')+'</small><details data-section="world"><summary>대조 범위</summary>'+
+        '<small>활성 로어북과 답변 본문에서 같은 대상의 수치와 일부 명시된 속성을 비교해. 인용·소문이나 근거가 엇갈리면 판단을 보류해. 시점에 따라 달라질 수 있어. 이 표시만으로 기록을 중단하거나 수정하지 않아.</small></details></section>';
+}
+function continuity(g,detailsNow){
     if(!g)return '';
     const flag=guardWarning(g);
     const claim=g.reason==='death'?'사망':g.reason==='alive'?'생존':g.reason==='relationship'?'가족관계':'가족관계·생사';
@@ -112,7 +127,8 @@ function continuity(g){
         '<b role="status">가족관계·생사 대조 · '+guardLabel(g)+'</b>'+
         (flag?'<p>'+claim+' 표현을 확인해 줘. '+(g.held?'이번 턴 자동 기록은 보류했어. ':'')+
             '오류라면 실리태번에서 해당 답변을 편집하거나 스와이프해 줘.</p>':'')+
-        '<details><summary>대조 근거와 한계</summary><small>'+details.map(e).join('<br>')+'</small></details></section>';
+        (detailsNow?.length?'<details data-section="family"><summary>화자 기준 생사 보기</summary><small>'+detailsNow.map(e).join('<br>')+'</small></details>':'')+
+        '<details data-section="evidence"><summary>대조 근거와 한계</summary><small>'+details.map(e).join('<br>')+'</small></details></section>';
 }
 function observationRows(extra={},guard){
     const items=Object.entries(metrics).filter(([k])=>scoreOk(extra[k]));
@@ -124,17 +140,20 @@ function observationRows(extra={},guard){
         return two('<span>'+e(name)+'</span>','<time>'+caption+'</time>');
     }).join('');
     const fromWriter=([k])=>['initiative','rapport','conflict'].includes(k);
-    return '<details class="hints"><summary>추가 판독 · '+items.length+'개</summary>'+
+    return '<details class="hints" data-section="signals"><summary>추가 판독 · '+items.length+'개</summary>'+
         group('대화에서 계산',items.filter(x=>!fromWriter(x)))+group('작가 AI 추정 · 출력 전',items.filter(fromWriter))+
         '<small>이전 발화 기준 추정치야. 표현 변화는 단어 차이, 행동 다양성은 동작 표현 차이야. 감정 변화는 Jev 감정 점수 차이의 절댓값이야.</small></details>';
 }
-export function logDetail(v,previous){
+export function logDetail(v,previous,unmasked=false){
+    const times=formatTimes(v.timings);
     const what=v.summary||v.notes?.join(' · ')||'';
-    const stats=[Number.isFinite(v.duration)&&v.duration+' ms',Number.isFinite(v.chars)?v.chars+'자':v.prompt&&v.prompt.length+'자',
+    const stats=[Number.isFinite(v.duration)&&'준비 '+v.duration+' ms',Number.isFinite(v.chars)?v.chars+'자':v.prompt&&v.prompt.length+'자',
         v.tokens>0&&'약 '+v.tokens+' 토큰',Number.isFinite(v.refs)&&'공개 참조 '+v.refs+'건'].filter(Boolean);
     const details=[v.location,v.delivery,v.result&&'출력 관찰 · '+v.result,v.review].filter(Boolean).map(e);
     return '<div class="logPanel">'+(v.brief?'<p class="verdict">'+e(v.brief)+'</p>':'')+
-        '<p class="execution">'+e(stripScores(v))+'</p>'+continuity(v.guard)+bars(v.scores,previous||v.previousScores)+
+        '<p class="execution">'+e(stripScores(v))+'</p>'+
+        (times?'<p class="execution">'+e(times)+'</p>':'')+
+        continuity(v.guard,unmasked&&Array.isArray(v.familyDetails)?v.familyDetails:null)+worldPanel(v.world)+bars(v.scores,previous||v.previousScores)+
         (what?'<div class="reasons">'+what.split(' · ').map(t=>tag(t)).join('')+'</div>':'')+
         '<p class="delivery">'+details.join('<br>')+'</p>'+observationRows(v.extra,v.guard)+
         '<div class="counts">'+stats.map(x=>'<span>'+e(x)+'</span>').join('')+'</div>'+

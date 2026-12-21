@@ -89,6 +89,17 @@ function genreHint(input){
     return String(input).split(' · ').map(label=>genres.find(g=>g[0]===label)?.[2]).filter(Boolean).slice(0,2).join(' ');
 }
 const waitCue=/기다려|잠깐|생각해 볼|결정 못|시간을 줘|\b(?:give me (?:time|a moment)|let me think|not yet|wait a second)\b/iu;
+// Only resolve a soft signal after a direct answer to this speaker.
+// A gesture, a bare "yes", a question or a strong hold is not enough.
+function answered(rows,actor){
+    const prior=rows.at(-2),last=rows.at(-1);
+    if(last?.role!=='user'||prior?.role!=='character'||(actor&&actor!==prior.name))return false;
+    if(!pending.test(prior.text.slice(-180)))return false;
+    const reply=last.text.trim().replace(/^[“"「]|[”"」]$/gu,'');
+    if(/[?？]|\b(?:if|unless|maybe|but|might|instead|yet|or|won't|not|wait|later|undecided|neither|nothing|think|delay)\b|만약|아마|하지만|라면|고민|모르|않|아직|말까|것 같|나중|기다|보류|안 |못 /iu.test(reply))return false;
+    return /^(?:(?:응|네|좋아)[,.!]?\s*)?(?:(?:나|저)는\s+)?(?:[가-힣]+ ){0,4}(?:고를게|선택할게|결정했어|갈게|하겠어|하겠습니다|가겠습니다|선택하겠습니다)[.!…]*$/u.test(reply)||
+        /^(?:(?:yes|okay|ok)[,.!]? )?i (?:choose|pick|accept|decline|have decided on) [a-z0-9 -]{1,48}[.!…]*$/iu.test(reply);
+}
 function stateOfPair(a,b){
     if(!a||!b)return '판단 보류';
     if(pending.test(b.slice(-180)))return '선택 대기';
@@ -140,7 +151,8 @@ function gate({settings={},rows=[],type,scores={},profile,actor,study}){
     }
     // An uncertain choice restricts irreversible steps, not every NPC action.
     // A candidate generated independently cannot be guaranteed to be reversible.
-    flags.checkChoice=flags.choice||soft.includes('decision');
+    flags.answered=!flags.choice&&soft.includes('decision')&&answered(rows,actor);
+    flags.checkChoice=flags.choice||(soft.includes('decision')&&!flags.answered);
     flags.carryFeeling=flags.emotional||soft.includes('emotional');
     if(flags.localHook&&(flags.checkChoice||flags.carryFeeling))flags.hook=false;
     const reasons=[];
@@ -193,6 +205,7 @@ export function compose({settings={},rows=[],type,scores,plan,lore,profile,actor
         'Distinguish facts, beliefs, hearsay and lies. Never assume private knowledge.'
     ];
     const suggest=(label,line)=>{notes.push(label);lines.push(line);};
+    if(f.answered)notes.push('직전 선택에 답변함');
     if(continuity)lines.push(continuity);
     if(conflict)suggest('설정 일관성 확인','Favor confirmed facts. Leave contradictions unresolved.');
     if(rapport)suggest('관계 변화 점검','Ground any change in trust in shown behavior.');

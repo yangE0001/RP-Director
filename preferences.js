@@ -11,9 +11,12 @@ export function actorKey(c){
 }
 function asPreset(x){
     if(!validObject(x)||x.version!==1||!validObject(x.controls))return null;
-    const controls=studioSettings(x.controls);
+    // Older presets have no writer timeout. Supply only this non-billing
+    // default and still require every original connection and consent field.
+    const stored={writerTimeout:'18',...x.controls};
+    const controls=studioSettings(stored);
     // Corrupt or incomplete settings never authorize a new paid connection.
-    if(Object.keys(controls).some(k=>!Object.hasOwn(x.controls,k)||controls[k]!==x.controls[k]))return null;
+    if(Object.keys(controls).some(k=>!Object.hasOwn(stored,k)||controls[k]!==stored[k]))return null;
     return controls;
 }
 export function preferences(c){

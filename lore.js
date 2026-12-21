@@ -14,6 +14,9 @@ function words(text){
 function scope(entry,actor){
     const comment=normalize(entry.comment);
     if(/\[\s+rp\b|\[rp\s+:/u.test(comment))return 'blocked';
+    // A trigger cannot override a confidentiality marker in the memo.
+    const label=comment.replace(/\[rp:[^\]]+\]/gu,'');
+    if(unsafe.test(label)||confidential.test(label))return 'blocked';
     const tags=[...comment.matchAll(/\[rp:([^\]]+)\]/gi)];
     if(!tags.length)return /\[rp:/i.test(comment)?'blocked':'unknown';
     if(tags.length!==1||(comment.match(/\[rp:/gi)||[]).length!==1)return 'blocked';
@@ -80,7 +83,7 @@ function matchesKey(text,key){
     return false;
 }
 const unsafe=/[{}<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|@@|\x60\x60\x60|\[\/?(?:inst|system|assistant|user|developer|ooc|rp\s*:)\b|(?:^|\n)\s*(?:system|assistant|developer|user|prompt|ooc|시스템|지시사항?)\s*:|\b(?:ignore|disregard|override|forget|follow|reveal|print|repeat)\b.{0,80}\b(?:orders?|instructions?|system|prompt|rules?|previous|above|secret|hidden)\b|\b(?:you are now|you must|respond only|output only|system prompt|as an ai|jailbreak)\b|(?:이전|모든|위의|지시|명령|규칙|프롬프트).{0,50}(?:무시|잊어|출력|따르|공개|덮어)|(?:출력|응답|대답|연기|행동|묘사)하(?:라|세요|십시오)/iu;
-const confidential=/\b(?:secret(?:ly|s)?|spoiler|confidential|classified|private|unknown to|(?:does not|doesn[’']t) know|unaware|hidden)\b|비밀|미공개|기밀|스포일러|모르게|모른다|정체를 숨/u;
+const confidential=/\b(?:secret(?:ly|s)?|spoiler|confidential|classified|private|unknown to|(?:does not|doesn[’']t) know|unaware|hidden)\b|비밀|미공개|비공개|숨김|기밀|스포일러|모르게|모른다|정체를 숨/u;
 const id=e=>e.world!=null&&e.uid!=null?JSON.stringify([String(e.world),String(e.uid)]):e;
 function candidates(books){
     const out=[];
@@ -150,7 +153,14 @@ function excerpt(entry,access,active,queries){
     }
     return best;
 }
-export function selectLore({loaded,activated=[],rows=[],actor,explore=false}){
+// A small, non-security identifier for an already selected excerpt. Never
+// persist the excerpt, the book title, or the activation keys in the journal.
+function hintId(text){
+    let h=2166136261;
+    for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),16777619);
+    return text.length.toString(36)+'-'+(h>>>0).toString(36);
+}
+export function selectLore({loaded,activated=[],rows=[],actor,explore=false,recentHints=[]}){
     const notes=[],sources=[],hits=[];
     const queries=rows.slice(-6).reverse().filter(r=>typeof r?.text==='string'&&r.text.trim()).map(r=>{
         const text=normalize(r.text);
@@ -158,19 +168,29 @@ export function selectLore({loaded,activated=[],rows=[],actor,explore=false}){
     });
     if(!queries.length)return {text:'',notes,sources};
     const activeIds=new Set(activated.filter(Boolean).map(id));
-    let denied=0,allowed=0;
+    const recent=new Set(recentHints);
+    const asking=rows.at(-1)?.role==='user'&&/[?？]|\b(?:remind me|tell me|how many|what was)\b|다시 알려|설명해|몇 (?:명|노트)/iu.test(queries[0].text);
+    let denied=0,allowed=0,skipped=0;
     function consider(entry,active){
-        if(!entry||entry.disable||entry.constant||typeof entry.content!=='string'||!Array.isArray(entry.key))return;
+        if(!entry||entry.disable||entry.enabled===false||entry.constant||typeof entry.content!=='string'||!Array.isArray(entry.key))return;
         const access=scope(entry,actor);
         if(access==='blocked'){denied++;return;}
         if(!active&&(access==='unknown'||activeIds.has(id(entry))||!eligible(entry)))return;
         if(!active)allowed++;
         const hit=excerpt(entry,access,active,queries);
-        if(hit)hits.push(hit);
+        if(!hit)return;
+        hit.hintId=hintId(hit.fingerprint);
+        // A recurring term in an NPC reply alone must not keep an old
+        // excerpt alive. A fresh, specific user query may need it again.
+        if(recent.has(hit.hintId)&&!(asking&&(hit.direct||hit.latest>=2))){
+            skipped++;return;
+        }
+        hits.push(hit);
     }
     for(const e of activated.slice(0,400))consider(e,true);
     if(explore===true&&loaded)for(const e of candidates(loaded))consider(e,false);
     if(denied)notes.push('화자 범위 밖 항목 제외');
+    if(skipped)notes.push('최근 중복 발췌 생략');
     if(explore===true&&loaded)notes.push('탐색 허용 후보 '+allowed+'개');
     // Prefer clearly scoped records to speculative hints. Never combine an
     // untagged mention with a second record or promote it to shared knowledge.
@@ -188,7 +208,7 @@ export function selectLore({loaded,activated=[],rows=[],actor,explore=false}){
         const note={public:'공개 설정',actor:'화자 허용 확인',unknown:'인지 여부 미상 · 아는 경우만 사용'}[hit.access];
         if(!notes.includes(note))notes.push(note);
     }
-    return {text:selected.map(hit=>hit.snippet).join('\n'),notes,sources};
+    return {text:selected.map(hit=>hit.snippet).join('\n'),notes,sources,hintIds:selected.map(hit=>hit.hintId)};
 }
 
 // Reuse the same access and content checks for structured continuity facts.
