@@ -1,3 +1,4 @@
+import {worldStudio,worldCard} from './studio-world.js';
 import { css,I } from './studio-theme.js';
 import {e,btn,tag,card,head,stack,row,two,empty,line,select,sw,setting,stripScores} from './studio-elements.js';
 import {miniPanel,defaultPanel,defaultDialog,bars,logDetail,voicePanel,guardAlert,guardWarning,worldAlert} from './studio-panels.js';
@@ -14,7 +15,7 @@ const snippet=(text,n=80)=>text.length>n?text.slice(0,n)+'…':text;
 const pad=(n,size=2)=>String(n).padStart(size,'0');
 const str=t=>String(t||'').trim();
 const filmTitle=t=>snippet(t.replace(/\s+/g,' '),24);
-const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β4</small></div></div>';
+const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β5</small></div></div>';
 export function dashboardData(c){
     const chat=c.chat||[],people=new Map(),scenes=[];
     let turns=0;
@@ -123,7 +124,9 @@ export function mountStudio(api){
             else parent.append(shortcut);
         }
     }
+    const atlas=worldStudio({api,q,pop,closeModal,refresh,notify});
     function closeModal(){
+        atlas.reset();
         if(modal.open)modal.close();
         editing=confirmAction=null;
         modal.replaceChildren();
@@ -178,7 +181,7 @@ export function mountStudio(api){
         case 2:return stack(card(head(2,'진행 이력')+frames(d)+'<hr class="sep">'+row(add('event')+add('promise')))+
             card('<div class="tabs">'+Object.entries({all:'전체',...states}).map(([k,t])=>btn(t,'filter:'+k,k===filter?'sel':'')).join('')+'</div>'+
             recordList(d,r=>['event','promise'].includes(r.kind)&&(filter==='all'||r.status===filter))));
-        case 3:return stack(card(head(3,'시간과 장소')+add('world')+recordList(d,r=>r.kind==='world'))+
+        case 3:return stack(worldCard(c,v)+card(head(3,'시간과 장소')+add('world')+recordList(d,r=>r.kind==='world'))+
             card(head(4,'장면 밖 활동','tab:4')+setting(s,'offstage')+empty('비공개 기록은 연출 탭에서 관리해. 장면과 관련된 단서만 허용된 화자에게 전달해.')));
         case 4:{
             const allowed=unlocked||s.spoilers==='off';
@@ -207,7 +210,7 @@ export function mountStudio(api){
         d=dashboardData(c);setClock(s.enabled&&!mini&&tab===0);
         desk.classList.toggle('compact',mini);
         shell.innerHTML=(mini?'':'<aside>'+brand+'<nav><span class="cap">WORKSPACE</span>'+[0,1,2,3,4].map(nav).join('')+
-            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β4</div></div></aside>')+
+            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β5</div></div></aside>')+
             '<section><header class="between">'+(mini?brand:'<div class="desk row">'+I(2)+e(snippet(str(c.getCurrentChatId()),30))+'</div><div class="mob">'+brand+'</div>')+
             row((mini?btn('감독실'+I(8),'tab:0','route'):btn(I(18),'mini','btn','미니 감독')+sw(s,'enabled'))+btn(I(9),'close','icon','닫기'))+
             '</header><main>'+(mini?'':'<div class="between" id="title"><h1>'+labels[tab]+'</h1>'+tag(controls.mode[1][s.mode],true)+'</div>')+
@@ -307,6 +310,7 @@ export function mountStudio(api){
     }
     async function action(raw){
         const [op,arg]=raw.split(':'),n=Number(arg);
+        if(op==='atlas')return atlas.action(arg);
         if(op==='close')return desk.close();
         if(op==='dismiss')return closeModal();
         if(op==='confirm'){const fn=confirmAction;closeModal();return fn?.();}
@@ -369,7 +373,10 @@ export function mountStudio(api){
         const b=event.target.closest?.('[data-act]');if(b)action(b.dataset.act).catch(failed);
     });
     shadow.addEventListener('submit',event=>{
-        event.preventDefault();if(!editing||event.target.id!=='recordForm')return;
+        event.preventDefault();
+        const worldAction={'wk-books':'saveBooks','wk-link':'apply','wk-rule':'saveRule','wk-search':'find'}[event.target.id];
+        if(worldAction){atlas.action(worldAction).catch(failed);return;}
+        if(!editing||event.target.id!=='recordForm')return;
         const data=Object.fromEntries(new FormData(event.target));
         commit({...editing.item,kind:editing.kind,...data,locked:data.locked==='on'},editing.context,editing.key).catch(failed);
     });

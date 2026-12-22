@@ -113,7 +113,7 @@ function excerpt(entry,access,active,queries){
     // private context from one sentence. Only complete short excerpts qualify.
     if(!body||body.length>16000)return;
     const clean=normalize(body);
-    if(unsafe.test(clean)||confidential.test(clean)||/\[rp:/iu.test(clean))return;
+    if(unsafe.test(clean)||confidential.test(clean)||/\[\s*rp\s*:/iu.test(clean))return;
     const keys=entry.key.slice(0,48).filter(k=>typeof k==='string').map(normalize)
         .filter(k=>k.length>1&&k.length<=90&&!k.startsWith('/')&&!stop.has(k));
     const keyword=queries.findIndex(q=>keys.some(k=>matchesKey(q.text,k)));
@@ -213,3 +213,6 @@ export function selectLore({loaded,activated=[],rows=[],actor,explore=false,rece
 
 // Reuse the same access and content checks for structured continuity facts.
 export {scope,eligible,unsafe,confidential};
+
+// World search shares the same language bridges and repeat keys as WI.
+export {cues,matchesKey,hintId,normalize};

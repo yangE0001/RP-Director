@@ -472,7 +472,7 @@ dialog:not([open]),[hidden]{display:none!important}
 
 #desk.compact main{padding-bottom:17px}
 
-#modal{overscroll-behavior:contain;max-height:89dvh;width:min(94vw,520px)}
+#modal{position:fixed;top:0;bottom:0;left:0;right:0;height:fit-content;margin:auto;overscroll-behavior:contain;max-height:89dvh;width:min(94vw,520px)}
 
 #modal form label{font-weight:600;margin:7px 0;display:block}
 
@@ -615,6 +615,21 @@ dialog:not([open]),[hidden]{display:none!important}
  #desk.compact #shell header .row{gap:0}
  #desk .take b:after{display:none}
 }
+
+#modal .wk-books{margin:12px 0;max-height:38dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:#fffaf0}
+#modal .wk-books>div{padding:3px 12px;border-bottom:1px solid var(--line)}
+#modal .wk-books>div:last-child{border-bottom:0}
+#modal label.wk-check{display:flex;align-items:center;gap:8px;min-height:44px;margin:0;cursor:pointer}
+#modal .wk-check input{flex:none;margin:0}
+#modal .wk-books label+label{font-weight:400;font-size:13px;color:var(--mut);padding-left:16px}
+#modal .wk-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch;border:1px solid var(--line);border-radius:12px;background:#fffaf0;margin:14px 0}
+#modal .wk-summary div{font-size:12px;text-align:center;color:var(--mut);padding:10px 2px}
+#modal .wk-summary b{font-size:21px;display:block;font-variant-numeric:tabular-nums;color:#3d3220}
+#modal .wk-select{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#modal .wk-select select{min-width:0}
+#modal form[id^=wk-] .row{margin-top:14px}
+#modal form[id^=wk-] input[type=text]{width:100%;min-width:0;min-height:44px}
+#modal .note{white-space:pre-line}
 `;
 const paths=[
 'M3 6L20 2l1 4L4 10z M4 10h17v11H4z M7 5l4 3m3-4 4 3 M4 14h17 M9 10l-3 4m10-4-3 4',

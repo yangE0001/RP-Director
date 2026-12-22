@@ -153,6 +153,7 @@ export function logDetail(v,previous,unmasked=false){
     return '<div class="logPanel">'+(v.brief?'<p class="verdict">'+e(v.brief)+'</p>':'')+
         '<p class="execution">'+e(stripScores(v))+'</p>'+
         (times?'<p class="execution">'+e(times)+'</p>':'')+
+        (v.library?'<div class="guard"><b>연결 세계관</b><p>검토 '+e(v.library.count)+'건 · 후보 '+e(v.library.candidates)+'건 · 주입문 반영 '+e(v.library.used)+'건</p><small>'+v.library.sources.map(e).join('<br>')+'</small></div>':'')+
         continuity(v.guard,unmasked&&Array.isArray(v.familyDetails)?v.familyDetails:null)+worldPanel(v.world)+bars(v.scores,previous||v.previousScores)+
         (what?'<div class="reasons">'+what.split(' · ').map(t=>tag(t)).join('')+'</div>':'')+
         '<p class="delivery">'+details.join('<br>')+'</p>'+observationRows(v.extra,v.guard)+

@@ -98,7 +98,7 @@ function measurements(input,keys){
 }
 const count=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
 function logFields(x){
-    const hints=Array.isArray(x.hints)?x.hints.slice(0,2).filter(k=>typeof k==='string'&&/^[a-z0-9]{1,3}-[a-z0-9]{1,7}$/.test(k)):[];
+    const hints=Array.isArray(x.hints)?x.hints.slice(0,4).filter(k=>typeof k==='string'&&/^[a-z0-9]{1,3}-[a-z0-9]{1,7}$/.test(k)):[];
     const scores=measurements(x.scores,['stalled','decision','emotional','repetition','descriptive','hook']);
     const extra=measurements(x.extra,['initiative','progress','emotion','drift','opportunity','rapport','conflict','diversity']);
     return {scores,extra,guard:guardLog(x.guard),brief:clean(x.brief,200),calls:clean(x.calls,200),refs:count(x.refs),tokens:count(x.tokens),

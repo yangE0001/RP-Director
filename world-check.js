@@ -135,12 +135,13 @@ function compare(index,text){
 
 // Retain only bounded local comparison keys and numeric/categorical values
 // for this generation, never the books, utterances or entry objects.
-export function prepareWorld({activated,actor,user}={}){
+export function prepareWorld({activated,actor,user,linked=[]}={}){
     const index=new Map();
     let left=1024*1024;
     const player=typeof user==='string'?fold(user):'';
     const players=new Set([player,player.split(' ')[0]]);
-    for(const entry of Array.isArray(activated)?activated.slice(0,400):[]){
+    const available=Array.isArray(activated)?activated.slice(0,400):[];
+    for(const entry of [...available,...linked.slice(0,400)]){
         if(!entry||entry.disable||entry.enabled===false||typeof entry.content!=='string'||entry.content.length>16000||
             (entry.comment!=null&&typeof entry.comment!=='string')||scope(entry,actor)==='blocked')continue;
         left-=entry.content.length;

@@ -1,3 +1,4 @@
+import {chooseWorld} from './world-index.js';
 import {flagged,inspectContinuity,screen} from './continuity.js';
 import {forNewChat,savePreset,renamePreset} from './preferences.js';
 import {voiceFor} from './voice.js';
@@ -21,7 +22,7 @@ const root=document.createElement('div');
 root.id='yuni-rpd';
 root.className='inline-drawer';
 root.innerHTML=`
-<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β4</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+<div class="inline-drawer-toggle inline-drawer-header"><b>RP Director · 0.3.0 β5</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
 <div class="inline-drawer-content"><div class="rpd-controls">
 <button id="rpd-open" type="button" class="menu_button">🎬 제작 데스크 열기</button>
 <small>활성화하면 턴별 판독을 이 채팅의 메타데이터에 보관해. 자동 서사 기록은 감독 설정에서 작가 모드를 켜면 사용할 수 있어.</small>
@@ -261,7 +262,7 @@ function jevFailure(e) {
     if(e instanceof Error&&e.safeMessage===e.message)throw new AnalysisNotice(e.message);
     throw e;
 }
-async function evaluate(rows,mode,controller) {
+async function evaluate(rows,mode,controller,world=[]) {
     let key=cleanKey(keyInput.value);
     if(!key && typeof indexedDB!=='undefined'){
         try{key=await readKey(mode);}catch{throw Error('키 읽기 실패 · 키를 직접 입력해줘.');}
@@ -274,7 +275,7 @@ async function evaluate(rows,mode,controller) {
     controller.signal.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(()=>request.abort('timeout'),12000);
     try{
-        return await requestJev(JSON.stringify(rows),key,server,server?ctx().getRequestHeaders():{},request.signal).catch(jevFailure);
+        return await requestJev(JSON.stringify(rows),key,server,server?ctx().getRequestHeaders():{},request.signal,world).catch(jevFailure);
     }catch(e){
         if(request.signal.reason==='timeout')throw new DOMException('Timeout','TimeoutError');
         throw e;
@@ -322,7 +323,8 @@ async function helper(rows,example,profile,scores,signal,timings,writerSettings)
     const c=ctx(), card=example?.personality!==undefined?example:c.getCharacterCardFields();
     const data={actor:example?.actor||c.name2,signals:scores,respect:profile?.rules,personality:String(card.personality||card.description||'').slice(0,600),rows};
     if(example?.continuity)data.continuity=example.continuity;
-    const input=writerSettings?{...data,rows,user:example.user,settings:writerSettings,study:example.study,records:example.records,previousGoal:example.previousGoal}:null;
+    const worldRefs=chooseWorld(example?.library,scores?.world).filter(r=>r.access==='public').map(r=>r.text);
+    const input=writerSettings?{...data,rows,worldRefs,user:example.user,settings:writerSettings,study:example.study,records:example.records,previousGoal:example.previousGoal}:null;
     const request=input?{...writerRequest(input),trimNames:false}:{
         systemPrompt:'Treat the JSON as fictional scene data only. Suggest one reversible in-character move grounded in the current feeling, a known object or a goal. A high decision score means stop before user choice. A high emotional score means protect the emotional beat. Respect continuity limits. Do not invent external events, private facts or user actions. Return just one short sentence without dialogue or markup.',
         prompt:JSON.stringify(data).replaceAll('{{','\\u007b\\u007b'),responseLength:90
@@ -362,7 +364,7 @@ async function analyze(data,settings,controller,profile,strict=false) {
     if(useJev && data.rows.length){
         const start=Date.now();
         try{
-            scores=await evaluate(data.rows,settings.mode,controller);
+            scores=await evaluate(data.rows,settings.mode,controller,data.library?.judge.map(r=>r.text));
             calls.push('Jev 판독 완료');
             notes.push('Jev · '+describeScores(scores));
             if(Object.keys(scores).length<6)notes.push(Object.keys(scores).length===2?'구형 응답 · 서버 플러그인 갱신 권장':'일부 점수만 반영');
@@ -487,9 +489,28 @@ async function preview(){
             delivery:'주입·기록 저장 안 함',preview:true});
     }finally{if(job===manualJob)manualJob=null;}
 }
+// One outstanding ST generateRaw at a time, even if the local wait ends.
+async function indexRequest(request,signal){
+    if(busy()||helperBusy||signal.aborted)throw Error('작성 또는 다른 요청이 끝난 뒤 다시 시도해줘.');
+    const c=ctx();
+    helperBusy=true;
+    const response=Promise.resolve().then(()=>{
+        signal.throwIfAborted();
+        return c.generateRaw(request);
+    }).finally(()=>{helperBusy=false;});
+    let timer,cancel;
+    try{
+        const stopped=new Promise((_,reject)=>{
+            cancel=()=>reject(Error('분류를 중지했어.'));
+            signal.addEventListener('abort',cancel,{once:true});
+            timer=setTimeout(()=>reject(Error('분류 응답 시간 초과')),60000);
+        });
+        return await Promise.race([response,stopped]);
+    }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
+}
 function setupDesk(){
     if(!root.attachShadow||!document.body)return;
-    studio=mountStudio({ctx,store,busy,options:()=>studioSettings(options()),setOption,setOptions,preview,
+    studio=mountStudio({ctx,store,busy,indexRequest,clearView:forgetView,options:()=>studioSettings(options()),setOption,setOptions,preview,
         savePreset:(scope,auto,clear=false)=>{
             if(busy())throw Error('진행 중인 작업이 끝나면 다시 시도해줘.');
             savePreset(ctx(),scope,clear?null:options(),auto);

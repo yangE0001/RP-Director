@@ -7,6 +7,8 @@ import {visible,prose} from './prose.js';
 import { defaults, compose, scene, study, allowPlan } from './director.js';
 import { inspectPreset } from './preset.js';
 import { selectLore } from './lore.js';
+import {sceneWorld,chooseWorld} from './world-index.js';
+import {binding} from './world-catalog.js';
 import {prepareWorld} from './world-check.js';
 import {familyDetails,timingsOf,worldSummary} from './observations.js';
 
@@ -64,8 +66,10 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             explore:t.settings.explore,card:t.card,textCache:textCaches.get(t.meta)};
         const {facts,guard,instruction,sensitive,error}=inspectContinuity(input);
         t.reviewWorld=null;t.worldError=false;
-        if(t.activated?.length){
-            try{t.reviewWorld=prepareWorld(input);}
+        if(t.activated?.length||t.library?.hits.length||t.library?.local?.length){
+            try{t.reviewWorld=prepareWorld({...input,linked:[
+                ...(t.library?.hits||[]).map(r=>({content:r.text})),...(t.library?.local||[]),
+            ]});}
             catch{t.reviewWorld=null;t.worldError=true;}
         }
         t.loreMs=(t.loreMs||0)+tick()-start;
@@ -103,17 +107,30 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             }
             t.memory=m.memory;t.cueId=m.cueId;t.refs=m.refs;
         }
-        const args={...t,actor:t.speaker,lore};
+        const worldRefs=chooseWorld(t.library,t.scores?.world,lore?.text).filter(r=>!filter.suspect(r.text));
+        const args={...t,actor:t.speaker,lore,worldText:worldRefs.map(r=>r.text).join('\n')};
         const draft=annotate(compose(args),args,allowPlan(args));
         if(lore?.notes?.includes('최근 중복 발췌 생략'))draft.notes.push('최근 중복 발췌 생략');
         if(t.worldError)draft.notes.push('세계 설정 대조 불가');
         t.hints=draft.notes.includes('설정 참조')?lore?.hintIds:undefined;
+        if(t.library){
+            const added=draft.notes.includes('세계관 참조')?worldRefs:[];
+            if(added.length){
+                t.hints=[...(t.hints||[]),...added.map(r=>r.key)];
+                draft.refs+=added.filter(r=>r.access==='public').length;
+            }
+            draft.notes.push(...t.library.notes);
+            if(t.library.judge.length&&['jev','server'].includes(t.settings.mode)&&!t.scores?.world&&t.result)
+                draft.notes.push('세계관 점수 없음 · 로컬 선별');
+            draft.library={count:t.library.count||0,candidates:t.library.hits.length,used:added.length,
+                sources:added.filter(r=>r.access==='public').map(r=>r.source)};
+        }
         if(t.checkError)draft.notes.push('가족 설정 판독 실패 · 일반 보호만 적용');
         if(t.memory&&!draft.notes.includes('서사 기록 참조')){
             draft.refs=Math.max(0,draft.refs-(t.refs||0));
             t.cueId=undefined;
         }
-        const protectedTurn=Boolean(t.privateGuard || t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
+        const protectedTurn=Boolean(lore?.notes?.includes('화자 허용 확인') || worldRefs.some(r=>r.access==='actor') || t.privateGuard || t.cueId || t.writer && (t.hasPrivate || t.writer?.additions?.some(r=>r.private) || t.writer?.updates?.length));
         t.sensitive=protectedTurn;
         t.duration=Math.max(0,Date.now()-t.start);
         ctx().setExtensionPrompt(ID,draft.prompt,t.location.position,t.location.depth,false);
@@ -141,7 +158,12 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             // turn as well, including legacy hallucinations and clipped text.
             const helperRows=t.rows.filter((r,i)=>r.role==='user'||
                 !(t.quarantined.has(i)||((!r.name||r.name===t.speaker)&&filter.suspect(r.text))));
-            const result=await analyze({...input,study:t.study,type:t.type,records,hasCue,helperRows,
+            if(t.library){
+                t.library.hits=t.library.hits.filter(r=>!filter.suspect(r.text));
+                t.library.judge=t.library.judge.filter(r=>t.library.hits.includes(r));
+            }
+            const library=t.library&&{hits:t.library.hits,judge:t.library.judge};
+            const result=await analyze({...input,study:t.study,type:t.type,records,hasCue,helperRows,library,
                 continuity:t.continuity},t.settings,t.controller,t.profile);
             if(!current(t))return;
             t.result=result||{};
@@ -176,7 +198,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             t.study=voiceFor(history,speaker,info,state);
             t.previousScores=state?.logs.find(l=>l.actor===speaker)?.scores;
             t.recentHints=state?.logs.filter(l=>l.actor===speaker&&state.at-l.at<=6)
-                .slice(0,2).flatMap(l=>Array.isArray(l.hints)?l.hints.slice(0,2):[])||[];
+                .slice(0,2).flatMap(l=>Array.isArray(l.hints)?l.hints.slice(0,4):[])||[];
             t.start=start;t.user=c.name1;t.state=state;
             t.input={actor:speaker,user:c.name1,rows:t.rows,settings};
             try{t.card=c.getCharacterCardFields?.()||{};}catch{t.card={};}
@@ -192,11 +214,17 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             if(prev?.goal&&!flagged(prev.guard)&&prev.actor===speaker&&history.slice(prev.at).every(m=>m.is_user||!visible(m))){
                 t.input.previousGoal=prev.goal;t.reviewKey=prev.key;
             }
+            if(binding(c).mode!=='basic'){
+                const began=tick();
+                t.library=await sceneWorld(c,{...t.input,recentHints:t.recentHints},t.controller.signal);
+                if(!current(t))return;
+                t.loreMs=tick()-began;
+            }
             // ST 1.19.1 executes the interceptor before its awaited WI scan.
-            // Delay only analysis using the second model. Register a local
+            // Delay writer and opted-in world judgment until WI evidence arrives. Register a local
             // fallback now in case another extension cancels the scan.
             const events=c.eventTypes;
-            if((settings.mode==='helper'||settings.combine&&['server','jev'].includes(settings.mode))&&
+            if((settings.mode==='helper'||(settings.combine||t.library?.judge.length)&&['server','jev'].includes(settings.mode))&&
                 typeof c.getWorldInfoPrompt==='function'&&events?.WORLDINFO_ENTRIES_LOADED&&
                 events.WORLDINFO_SCAN_DONE&&events.WORLD_INFO_ACTIVATED){
                 t.waiting=t.ready=true;
@@ -234,7 +262,7 @@ export function createRuntime({ctx,analyze,render,clearTrial,store,onResult=()=>
             count===0?'조립 결과에서 일치 문구 미확인 · 변환 또는 누락 가능':'조립 결과에서 중복 감지';
         if(!count)t.hints=undefined;
         t.sealed=true;
-        t.loaded=t.activated=t.card=t.state=t.result=null;
+        t.library=t.loaded=t.activated=t.card=t.state=t.result=null;
         render(t.view);
     }
     // Streaming may signal end before receipt. Clear the injection immediately;
