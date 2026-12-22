@@ -15,7 +15,7 @@ const snippet=(text,n=80)=>text.length>n?text.slice(0,n)+'…':text;
 const pad=(n,size=2)=>String(n).padStart(size,'0');
 const str=t=>String(t||'').trim();
 const filmTitle=t=>snippet(t.replace(/\s+/g,' '),24);
-const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β5</small></div></div>';
+const brand='<div class="brand">'+I(0)+'<div>RP Director<small>STUDIO　/　0.3 β6</small></div></div>';
 export function dashboardData(c){
     const chat=c.chat||[],people=new Map(),scenes=[];
     let turns=0;
@@ -210,7 +210,7 @@ export function mountStudio(api){
         d=dashboardData(c);setClock(s.enabled&&!mini&&tab===0);
         desk.classList.toggle('compact',mini);
         shell.innerHTML=(mini?'':'<aside>'+brand+'<nav><span class="cap">WORKSPACE</span>'+[0,1,2,3,4].map(nav).join('')+
-            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β5</div></div></aside>')+
+            '<span class="cap">SYSTEM</span>'+[5,6,7].map(nav).join('')+'</nav><div class="foot"><div>'+e(controls.mode[1][s.mode])+' · 0.3 β6</div></div></aside>')+
             '<section><header class="between">'+(mini?brand:'<div class="desk row">'+I(2)+e(snippet(str(c.getCurrentChatId()),30))+'</div><div class="mob">'+brand+'</div>')+
             row((mini?btn('감독실'+I(8),'tab:0','route'):btn(I(18),'mini','btn','미니 감독')+sw(s,'enabled'))+btn(I(9),'close','icon','닫기'))+
             '</header><main>'+(mini?'':'<div class="between" id="title"><h1>'+labels[tab]+'</h1>'+tag(controls.mode[1][s.mode],true)+'</div>')+

@@ -616,6 +616,32 @@ dialog:not([open]),[hidden]{display:none!important}
  #desk .take b:after{display:none}
 }
 
+/* World management: independent status, daily tools and connection controls. */
+#desk .wk-card .hd{flex-wrap:nowrap;gap:0}
+#desk .wk-card .hd>svg{margin-right:8px}
+#desk .wk-card .hd button svg{margin-left:5px}
+#desk .wk-card .hd h2{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+#desk .wk-card .hd button{flex:none;min-height:44px;white-space:nowrap}
+#desk .wk-card .wk-status{gap:0;margin:0 0 9px}
+#desk .wk-card .wk-status .tag{max-width:100%;white-space:normal;margin:0 7px 7px 0}
+#desk .wk-card .wk-actions{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:9px;margin-top:12px}
+#desk .wk-card .wk-actions button{min-width:0;min-height:48px;padding:10px 8px;gap:0;line-height:1.45}
+#desk .wk-card .wk-actions svg,#desk .wk-card .wk-footer svg{width:17px;height:17px;margin-right:6px}
+#desk .wk-card .wk-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:9px;margin-top:17px;padding-top:12px;border-top:1px solid var(--line)}
+#desk .wk-card .wk-footer.single{grid-template-columns:minmax(0,1fr)}
+#desk .wk-card .wk-footer button{min-width:0;min-height:44px;font-size:12px;line-height:1.45;padding:9px 6px;gap:0}
+#desk .wk-card .wk-off{color:var(--mut);background:transparent;border:1px solid transparent;font-weight:500}
+#desk .wk-card .wk-help{display:block;margin-top:12px;line-height:1.75}
+@container(max-width:800px){
+ #desk .wk-card .wk-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #desk .wk-card .wk-actions .primary{grid-column:1/-1}
+}
+@media(max-width:800px){
+ #desk .wk-card .wk-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #desk .wk-card .wk-actions .primary{grid-column:1/-1}
+}
+#desk.compact .wk-card .wk-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+#desk.compact .wk-card .wk-actions .primary{grid-column:1/-1}
 #modal .wk-books{margin:12px 0;max-height:38dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px;background:#fffaf0}
 #modal .wk-books>div{padding:3px 12px;border-bottom:1px solid var(--line)}
 #modal .wk-books>div:last-child{border-bottom:0}

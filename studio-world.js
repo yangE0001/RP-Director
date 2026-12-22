@@ -1,4 +1,5 @@
 import {e,btn,card,row,two,head,tag,empty,line,select} from './studio-elements.js';
+import {I} from './studio-theme.js';
 import {catalog,currentWorld,binding,saveWorld,bindWorld} from './world-catalog.js';
 import {listBooks} from './world-books.js';
 import {scanWorld,categories,vectorItems,aiItems} from './world-index.js';
@@ -18,12 +19,18 @@ export function worldCard(c,latest){
     const w=currentWorld(c),link=binding(c),has=catalog(c).length;
     const notice=w?'':link.mode==='basic'?'이 채팅은 기존 감독 설정을 사용해.':'연결한 세계관을 찾지 못했어. 다시 선택해줘.';
     const info=latest?.library;
-    return card(head(3,w?.name||'채팅 세계관',has?'atlas:link':'',w?'변경':'선택')+
-        (w?row(tag(modes[link.mode],true)+tag(names(w))+(link.semantic?tag('의미 검색'):'')+(link.judge?tag('Jev 연동'):''))+
+    const tool=(label,op,icon,primary=false)=>btn(I(icon)+'<span>'+e(label)+'</span>','atlas:'+op,primary?'primary':'btn');
+    const connected=w?'<div class="row wk-status">'+tag(modes[link.mode],true)+tag(names(w))+
+        (link.semantic?tag('의미 검색'):'')+(link.judge?tag('Jev 연동'):'')+'</div>'+
         (info?line('최근 세계관 판독','검토 '+info.count+'건 · 후보 '+info.candidates+'건 · 반영 '+info.used+'건','latest'):'')+
-        row(button('분석 · 동기화','scan',true)+button('로어북 관리','edit')+button('직접 설정','rules')):
-        empty(notice))+row(button('새 세계관','new',!w)+(w?button('기본으로 돌아가기','off'):''))+
-        '<small>세계관은 같은 계정에서 공유해. 사건과 인물 변화는 이 채팅에만 남아.</small>');
+        '<div class="wk-actions">'+tool('분석 · 동기화','scan',13,true)+tool('로어북 관리','edit',2)+tool('직접 설정','rules',5)+'</div>':
+        empty(notice);
+    const linked=link.mode!=='basic';
+    const footer='<div class="wk-footer'+(linked?'':' single')+'">'+
+        tool('새 세계관','new',19,!linked)+
+        (linked?btn('기본으로 돌아가기','atlas:off','wk-off'):'')+'</div>';
+    return card(head(3,w?.name||'채팅 세계관',has?'atlas:link':'',w?'변경':'선택')+connected+footer+
+        '<small class="wk-help">세계관은 같은 계정에서 공유해. 사건과 인물 변화는 이 채팅에만 남아.</small>','wk-card');
 }
 
 export function worldStudio({api,q,pop,closeModal,refresh,notify}){
@@ -39,7 +46,9 @@ export function worldStudio({api,q,pop,closeModal,refresh,notify}){
     const assertCurrent=s=>{
         if(!active(s)||api.busy())throw Error('채팅을 확인하고 생성이 끝나면 다시 열어줘.');
         const current=currentWorld(api.ctx());
-        if(current?.id!==s.world?.id||current?.revision!==s.world?.revision)throw Error('세계관이 변경됐어. 다시 열어줘.');
+        const link=binding(api.ctx());
+        if(current?.id!==s.world?.id||current?.revision!==s.world?.revision||
+            ['id','mode','semantic','judge'].some(k=>link[k]!==s.link[k]))throw Error('세계관이 변경됐어. 다시 열어줘.');
     };
     function done(s,message){
         if(!active(s))return;
